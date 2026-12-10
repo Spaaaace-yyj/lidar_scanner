@@ -45,7 +45,7 @@ int main(int argc,char **argv) {
     if (demo) arguments<<"--demo";
     if (!root.isEmpty()) arguments<<"--project-root"<<root;
     qint64 pid=0;
-    if (!existing && !QProcess::startDetached("python3",arguments,{},&pid)) { QMessageBox::critical(nullptr,"启动失败","无法启动扫描后台服务，请检查安装。"); return 1; }
+    if (!existing && !QProcess::startDetached("/usr/bin/python3",arguments,{},&pid)) { QMessageBox::critical(nullptr,"启动失败","无法启动扫描后台服务，请检查安装。"); return 1; }
   }
   MainWindow window(socket,demo); window.show();
   if (parser.isSet("smoke-test")) window.runSmokeTest(parser.value("smoke-test"));

@@ -113,6 +113,8 @@ class ProjectStore:
 
     def list(self):
         result = []
+        if not self.root.is_dir():
+            return result
         for path in self.root.iterdir():
             if not path.is_dir() or path.name.startswith('.') or path.is_symlink():
                 continue

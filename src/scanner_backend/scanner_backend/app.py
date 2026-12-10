@@ -42,7 +42,7 @@ async def serve(args):
         while not done.is_set():
             manager.tick()
             try:
-                await asyncio.wait_for(done.wait(), timeout=0.2)
+                await asyncio.wait_for(done.wait(), timeout=0.05)
             except asyncio.TimeoutError:
                 pass
     finally:

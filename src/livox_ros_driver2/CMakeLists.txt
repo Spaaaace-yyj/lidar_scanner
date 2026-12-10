@@ -110,6 +110,7 @@ else()
 endif()
 
 # link libraries
+install(FILES ${LIVOX_LIDAR_SDK_LIBRARY} DESTINATION lib)
 target_link_libraries(${PROJECT_NAME}
   ${LIVOX_LIDAR_SDK_LIBRARY}
   ${LIVOX_INTERFACE_TARGET}   # for custom msgs

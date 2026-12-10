@@ -1,5 +1,7 @@
 # Mid360 Agras ROS 2 Driver
 
+来源：本驱动基于 [xiaobai0818/mid360-agras-ros](https://gitee.com/xiaobai0818/mid360-agras-ros) 的社区协议实现，使用 [Spaaaace-yyj 的 ROS 2 适配版本](https://github.com/Spaaaace-yyj/Mid360-Agras-ros2-driver)。当前 `package.xml` 声明 MIT，随本仓库副本未附独立 LICENSE 文本；保留原作者 xiaobai 的维护信息，不补造上游许可文件。整个扫描仪工作空间的协议边界见根目录 `THIRD_PARTY_NOTICES.md`。
+
 用于 DJI 农业无人机拆机版 MID360（Mid360-Agras）的 ROS 2 驱动，使用社区实现的 Agras 协议，通过 UDP 收发控制指令、点云和 IMU 数据。自定义点云使用官方 `livox_ros_driver2/msg/CustomMsg`，可接入订阅该类型的 Point-LIO 等程序。
 
 本驱动实现 Agras 版本的控制协议。不同固件的设备行为需要实机确认，普通零售版 MID-360 请使用与其协议匹配的驱动。

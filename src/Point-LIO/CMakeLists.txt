@@ -59,6 +59,7 @@ find_package(visualization_msgs REQUIRED)
 # ---------- 第三方依赖 ----------
 find_package(Eigen3 REQUIRED)
 find_package(PCL 1.8 REQUIRED)
+find_package(glog REQUIRED)
 
 # 若使用 matplotlibcpp 可视化，启用下面两行；否则注释掉
 # find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
@@ -99,6 +100,7 @@ target_include_directories(pointlio_mapping PRIVATE
 
 target_link_libraries(pointlio_mapping
   ${PCL_LIBRARIES}
+  glog::glog
   # ${Python3_LIBRARIES}              # 若启用可视化则取消注释
 )
 

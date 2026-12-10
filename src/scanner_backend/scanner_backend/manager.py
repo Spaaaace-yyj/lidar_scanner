@@ -25,7 +25,11 @@ class ScannerManager:
         self.config = dict(config)
         self.store = ProjectStore(config['project_root'])
         self.store_lock = self._lock_store(self.store)
-        self.store.recover()
+        try:
+            self.store.recover()
+        except Exception:
+            self.store_lock.close()
+            raise
         self.config_path = config_path
         self.emit = emit or (lambda event, value: None)
         self.demo = demo
@@ -48,6 +52,8 @@ class ScannerManager:
         self.pose = None
         self.trajectory = deque(maxlen=12000)
         self.last_preview = self.last_status = self.last_disk_check = 0.0
+        self.last_pose_emit = 0.0
+        self.pose_changed = False
         self.closed = False
         self.shutdown_requested = False
         self.shutdown_callback = lambda: None
@@ -154,16 +160,17 @@ class ScannerManager:
             updated = validate({**self.config, **params})
             new_store = ProjectStore(updated['project_root'])
             new_lock = self._lock_store(new_store) if new_store.root != self.store.root else None
-            if self.config_path:
-                try:
+            try:
+                if new_lock:
+                    new_store.recover()
+                if self.config_path:
                     atomic_json(self.config_path, updated)
-                except Exception:
-                    if new_lock: new_lock.close()
-                    raise
+            except Exception:
+                if new_lock: new_lock.close()
+                raise
             if new_lock:
                 self.store_lock.close()
                 self.store_lock = new_lock
-                new_store.recover()
             self.config, self.store = updated, new_store
             self.preview = self._new_preview()
             self.selected_id = None
@@ -498,13 +505,16 @@ class ScannerManager:
 
     def _pose(self, pose):
         with self.lock:
+            if self.pose == list(pose):
+                return
             self.pose = list(pose)
             self.trajectory.append(list(pose[:3]))
-        self.emit('pose', {'pose': list(pose)})
+            self.pose_changed = True
 
     def _reset_view(self):
         self.preview.clear()
         self.pose = None
+        self.pose_changed = False
         self.trajectory.clear()
         self.emit('view.reset', {})
 
@@ -578,6 +588,12 @@ class ScannerManager:
         if (self.state in self.ACTIVE or self.player) and now - self.last_preview >= 0.25:
             self.last_preview = now
             self._cloud_event()
+        if self.pose_changed and self.pose is not None and now - self.last_pose_emit >= 0.05:
+            with self.lock:
+                pose = list(self.pose)
+                self.pose_changed = False
+            self.last_pose_emit = now
+            self.emit('pose', {'pose': pose})
         if now - self.last_status >= 0.5:
             self.last_status = now
             self.emit('status', self.status())

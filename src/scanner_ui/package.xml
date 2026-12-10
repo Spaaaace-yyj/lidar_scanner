@@ -8,7 +8,9 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>qtbase5-dev</depend>
   <depend>libqt5-opengl-dev</depend>
-  <depend>libvtk-qt</depend>
+  <depend>libvtk9-dev</depend>
+  <!-- Qt bridge package libvtk9-qt-dev is installed by scripts/install_dependencies.sh;
+       rosdep's generic libvtk-qt key resolves to VTK 7 on Jammy. -->
   <exec_depend>scanner_backend</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

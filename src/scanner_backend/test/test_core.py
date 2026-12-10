@@ -238,6 +238,40 @@ class ManagerTests(unittest.TestCase):
         wait_until(lambda:not self.manager.operation)
         self.assertIn('内部',self.manager.error)
 
+    def test_shutdown_during_initialization_saves_and_exits(self):
+        project=self.manager.dispatch('project.create',{'name':'退出测试'})
+        done=threading.Event();self.manager.shutdown_callback=done.set
+        self.manager.dispatch('scan.start')
+        wait_until(lambda:self.manager.state=='initializing')
+        self.manager.dispatch('shutdown')
+        self.assertTrue(done.wait(3))
+        wait_until(lambda:not self.manager.operation)
+        self.assertIsNone(self.manager.active_id)
+        self.assertEqual(self.manager.store.load(project['id'])['status'],'completed')
+
+    def test_metadata_write_failure_still_closes_capture(self):
+        project=self.start()
+        original=self.manager.store.save
+        def fail(*args,**kwargs):raise OSError('disk quota exceeded')
+        self.manager.store.save=fail
+        try:
+            self.manager.dispatch('scan.stop');wait_until(lambda:not self.manager.operation)
+            self.assertIsNone(self.manager.active_id)
+            self.assertIsNone(self.manager.capture)
+            self.assertEqual(self.manager.state,'error')
+            self.assertTrue((self.manager.store.path(project['id'])/'map.pcd').exists())
+        finally:self.manager.store.save=original
+
+    def test_root_lock_prevents_recovering_another_live_session(self):
+        project=self.start()
+        with self.assertRaises(RuntimeError):ScannerManager(self.manager.config)
+        self.assertEqual(self.manager.store.load(project['id'])['status'],'recording')
+
+    def test_topic_changes_require_application_restart(self):
+        self.manager.bridge.driver_running=False
+        with self.assertRaises(ValueError):self.manager.dispatch('settings.update',{'cloud_topic':'/other'})
+        self.assertEqual(self.manager.config['cloud_topic'],'/cloud_registered')
+
 
 class ReplayTests(unittest.TestCase):
     def test_seek_rebuild_and_pause_without_ros(self):

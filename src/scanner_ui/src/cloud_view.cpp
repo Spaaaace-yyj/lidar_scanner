@@ -143,7 +143,21 @@ void CloudView::setPose(const QJsonArray &pose) {
     camera->SetPosition(eye); camera->SetFocalPoint(focal);
   }
   lastPose_ = position; havePose_ = true;
-  if (pathPoints_->GetNumberOfPoints() < 12000) pathPoints_->InsertNextPoint(position.data());
+  auto count = pathPoints_->GetNumberOfPoints();
+  bool moved = count == 0;
+  if (count > 0) {
+    double last[3]; pathPoints_->GetPoint(count-1,last);
+    double distance = 0;
+    for (int i=0;i<3;++i) distance += (last[i]-position[i])*(last[i]-position[i]);
+    moved = distance > 0.0001;
+  }
+  if (moved) {
+    if (count >= 12000) {
+      for (vtkIdType i=0;i<6000;++i) { double p[3]; pathPoints_->GetPoint(i*2,p); pathPoints_->SetPoint(i,p); }
+      pathPoints_->SetNumberOfPoints(6000);
+    }
+    pathPoints_->InsertNextPoint(position.data());
+  }
   auto lines = vtkSmartPointer<vtkCellArray>::New();
   if (pathPoints_->GetNumberOfPoints() > 1) {
     lines->InsertNextCell(pathPoints_->GetNumberOfPoints());
