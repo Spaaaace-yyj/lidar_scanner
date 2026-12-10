@@ -46,3 +46,11 @@ v0.1 首次交付的最后一笔提交仅补充本文、README 截图及来源�
 [完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48565657897)：在模拟激活 Conda、配置 PYTHONHOME / PYTHONPATH 且已有 Python 3.8 安装目录的条件下，自动备份后构建全部 5 个包；实际导入路径位于 python3.10，类型支持加载通过。30 项后台测试、7 项构建环境回归、Qt 流程与真实 Point-LIO / MCAP 合成输入链路均通过。此修复未改变建图算法或项目数据格式。
 
 现场更新方法见 [部署文档](05_deployment.md)：关闭扫描仪，更新源码后执行 ./build.sh --fresh，再通过启动脚本打开。vision 环境可保持激活，其父终端设置不受脚本影响。
+
+## 录包启动兼容与诊断修复 · 2026-12-10
+
+修复基线：[`3721ffa`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/3721ffa7e5692e704ec866fefbc888486878d55e)。录包命令移除早期 Humble 不支持的可选 --node-name 参数。子进程日志记录实际命令；录包或 Point-LIO 退出时，界面显示原始标准错误、退出码及完整日志路径，减少只凭退出码推测原因的情况。
+
+[完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48569897009)：31 项后台测试、7 项构建环境回归、完整工作空间构建、Qt 操作流程、真实 Point-LIO / MCAP 合成输入链路均通过。新增测试实际启动一个返回码 2 的录包替身，确认原始错误显示到项目清单、当前项目结束保存、算法进程未启动，以及录包命令不包含 --node-name。
+
+截图中的退出码 2 本身不能证明 MCAP 插件缺失；应以 recorder.log 中的参数或插件错误为依据，按部署文档补齐依赖并新建项目重试。
