@@ -27,7 +27,7 @@
 
 [完整通过的 Actions 记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48558982156) 包含构建、30 项测试、GUI 流程及真实 Point-LIO / MCAP 合成输入检查。[原始验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48558982156/artifacts/16413121361) 包含截图、构建日志、合成 ROS 工程。产物由 GitHub 按保留期托管，关键截图已随源码保存到 [docs/images/ui-demo.png](images/ui-demo.png)。
 
-验收后提交仅补充本文、README 截图及来源说明，运行时代码与上述已验证基线一致。合成测试用于确认软件链路，不用于宣称速度、精度或实际雷达兼容性。
+v0.1 首次交付的最后一笔提交仅补充本文、README 截图及来源说明，其运行时代码与上述已验证基线一致。合成测试用于确认软件链路，不用于宣称速度、精度或实际雷达兼容性。
 
 ## 已知边界
 
@@ -36,3 +36,13 @@
 官方消息类型一致不代表 Agras 的时间、IMU 单位和外参已经标定。当前沿用原有 mid360 配置，必须结合实际设备校核。项目不含回环优化、彩色重建或测绘精度认证。
 
 可在本版本基础上继续现场修正驱动 / 标定参数，再按需求基线讨论下一阶段的离线优化和相机扩展。
+
+## Python ABI 不匹配修复 · 2026-12-10
+
+现场问题：在 vision（Python 3.8.20）中构建后，系统后台 Python 3.10.12 加载到了 install 内的 python3.8 消息目录，无法导入 livox_ros_driver2 的原生类型支持。原构建脚本只调整 PATH，未显式约束 CMake Python，未覆盖此环境差异。
+
+修复基线：[`b1dbee7`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/b1dbee7540f075102cca8abf886ae8fb5ecce64f)。构建和启动统一系统 Python，隔离旧环境路径；旧产物备份迁移，构建完成后实际检查官方类型支持；后台保留完整异常链。
+
+[完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48565657897)：在模拟激活 Conda、配置 PYTHONHOME / PYTHONPATH 且已有 Python 3.8 安装目录的条件下，自动备份后构建全部 5 个包；实际导入路径位于 python3.10，类型支持加载通过。30 项后台测试、7 项构建环境回归、Qt 流程与真实 Point-LIO / MCAP 合成输入链路均通过。此修复未改变建图算法或项目数据格式。
+
+现场更新方法见 [部署文档](05_deployment.md)：关闭扫描仪，更新源码后执行 ./build.sh --fresh，再通过启动脚本打开。vision 环境可保持激活，其父终端设置不受脚本影响。
