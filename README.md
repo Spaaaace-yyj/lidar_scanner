@@ -36,6 +36,8 @@ cd lidar_scanner
 
 以后在应用菜单启动 **手持激光扫描仪**。首次在“设备与存储设置”填写雷达与电脑网口 IP，先完成系统网卡的静态 IP 配置。默认项目目录为 `~/LidarScannerProjects`。本仓库已包含官方 `livox_ros_driver2` 消息及 SDK 文件；Agras 驱动发布官方 `livox_ros_driver2/msg/CustomMsg`，不使用同字段的私有消息代替它。
 
+构建与启动统一使用系统 Python 3.10，可从激活 Conda 的终端调用脚本；若已有 Python 3.8 产物或报消息类型支持不可用，关闭软件后执行 `./build.sh --fresh`，旧产物会备份。详见 [Python 环境不匹配修复](docs/05_deployment.md)。
+
 无设备演示：
 
 ~~~bash

@@ -13,7 +13,29 @@
 ./scripts/start_scanner.sh
 ~~~
 
-依赖脚本仅在执行时调用 sudo apt，不自动修改网络或删除既有工程。构建脚本优先使用 `/usr/bin` 系统工具，避免在 vision 等 Conda 环境中错误加载 ROS 的 Python 依赖。默认限制一个编译任务，减少 Point-LIO / PCL 模板编译峰值内存；有足够内存时可自行设置 MAKEFLAGS 和 CMAKE_BUILD_PARALLEL_LEVEL。
+依赖脚本仅在执行时调用 sudo apt，不自动修改网络或删除既有工程。构建和启动脚本在自身子进程中隔离 Conda / venv 的 Python 路径和旧 ROS 工作空间，统一使用系统 Python 3.10；父终端的 vision 等环境不受影响，ROS_DOMAIN_ID 等运行设置仍会继承。CMake 的 Python3_EXECUTABLE / PYTHON_EXECUTABLE 也显式固定，不能仅靠调整 PATH 避免选中 Conda Python。默认限制一个编译任务，减少 Point-LIO / PCL 模板编译峰值内存；有足够内存时可自行设置 MAKEFLAGS 和 CMAKE_BUILD_PARALLEL_LEVEL。
+
+### 修复 Python 3.8 / 3.10 消息类型支持不匹配
+
+若提示 `Could not import 'rosidl_typesupport_c' for package 'livox_ros_driver2'`，且消息包路径位于 `install/.../lib/python3.8/site-packages`，说明旧消息扩展与系统后台 Python 3.10 不一致。先关闭扫描仪，再在仓库执行：
+
+~~~bash
+git pull --ff-only
+./build.sh --fresh
+./scripts/start_scanner.sh
+~~~
+
+`--fresh` 将旧 build / install / log 移到 `build-backups/时间戳/` 后全量重建，不删除原件。正常运行 build.sh 也会检测旧 Python 目录、扩展 ABI 和 CMake 缓存中的非系统 Python，发现不一致时自动备份重建。备份目录带 COLCON_IGNORE，防止旧包被再次发现；项目目录不参与这次迁移。备份确认无用后可手动清理。
+
+构建完成后会实际导入官方 Livox Python 消息扩展，失败时构建脚本返回失败并打印完整异常，避免出现“编译成功但后台无法订阅”的情况。需单独诊断时可执行：
+
+~~~bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+/usr/bin/python3 scripts/check_ros_interfaces.py
+~~~
+
+若直接使用 colcon，需要自行保证系统 Python 与生成扩展的 ABI 一致；本仓库推荐统一使用 ./build.sh。启动脚本只加载 Humble 和本仓库 local_setup，不重放旧 install/setup 中记录的其他工作空间链。
 
 桌面入口指向当前仓库的启动脚本。移动仓库或重新部署后重新执行 install_desktop.sh。退出时要等待界面完成保存；卸载桌面入口可删除 `~/.local/share/applications/lidar-scanner.desktop`，用户项目不会随源码删除。
 

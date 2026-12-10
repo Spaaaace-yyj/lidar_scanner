@@ -2,6 +2,8 @@ import argparse
 import asyncio
 from pathlib import Path
 import signal
+import sys
+import traceback
 
 from .config import load_config
 from .ipc import IpcServer, default_socket
@@ -36,7 +38,13 @@ async def serve(args):
                 from .ros_bridge import RosBridge
                 manager.attach_bridge(RosBridge(manager))
             except Exception as error:
-                manager.ros_error = 'ROS 2 接口不可用：' + str(error) + '。离线工程和 PCD 查看仍可使用。'
+                detail = str(error)
+                context = error.__cause__ or error.__context__
+                if context:
+                    detail += '；底层原因：' + str(context)
+                traceback.print_exc()
+                manager.ros_error = ('ROS 2 接口不可用（后台 Python ' + sys.version.split()[0] + '）：' +
+                                     detail + '。离线工程和 PCD 查看仍可使用。')
                 manager.log('application', manager.ros_error)
         print('Lidar Scanner backend ready: ' + str(server.path), flush=True)
         while not done.is_set():
