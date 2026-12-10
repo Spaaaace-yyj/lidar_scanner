@@ -286,6 +286,29 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.store.load(project['id'])['status'],'interrupted')
         self.assertIn('写盘队列',self.manager.error)
 
+    def test_recorder_cli_failure_shows_stderr_and_does_not_start_mapper(self):
+        self.manager.demo=False
+        self.manager.driver=SimpleNamespace(alive=lambda:True,stop=lambda:None)
+        self.manager.bridge.ensure_exclusive_mapping=lambda:None
+        config=Path(self.temp.name)/'fixture.yaml';config.write_text('laserMapping: {ros__parameters: {}}')
+        self.manager.config['pointlio_config']=str(config)
+        created=[]
+        def factory(name,argv,logfile,on_log):
+            created.append(name)
+            self.assertNotIn('--node-name',argv)
+            return ManagedProcess(name,[sys.executable,'-c',
+                "import sys; print(\"ros2 bag record: error: invalid choice: 'mcap' (choose from 'sqlite3')\",file=sys.stderr); sys.exit(2)"],logfile,on_log)
+        self.manager.process_factory=factory
+        project=self.manager.dispatch('project.create',{'name':'录包失败诊断'})
+        self.manager.dispatch('scan.start')
+        wait_until(lambda:not self.manager.operation and not self.manager.active_id)
+        item=self.manager.store.load(project['id'])
+        self.assertEqual(item['status'],'interrupted')
+        self.assertEqual(created,['recorder'])
+        self.assertIn("invalid choice: 'mcap'",item['error'])
+        self.assertIn('ros-humble-rosbag2-storage-mcap',item['error'])
+        self.assertIn(str(self.manager.store.path(project['id'])/'logs/recorder.log'),item['error'])
+
 
 class ReplayTests(unittest.TestCase):
     def test_seek_rebuild_and_pause_without_ros(self):
@@ -342,7 +365,7 @@ class ProcessTests(unittest.TestCase):
                 ([sys.executable,'-c',child],str(log)))
             parent=subprocess.Popen([sys.executable,'-c',parent_code])
             try:
-                wait_until(lambda:log.exists() and 'READY' in log.read_text())
+                wait_until(lambda:log.exists() and 'READY' in log.read_text().splitlines())
                 parent.terminate();parent.wait(3)
                 wait_until(marker.exists)
                 self.assertEqual(marker.read_text(),'saved')
@@ -356,7 +379,7 @@ class ProcessTests(unittest.TestCase):
             outside=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
             process=ManagedProcess('test',[sys.executable,'-c',code],Path(root)/'process.log').start()
             try:
-                wait_until(lambda:'READY' in (Path(root)/'process.log').read_text())
+                wait_until(lambda:'READY' in (Path(root)/'process.log').read_text().splitlines())
                 process.stop(interrupt_timeout=3)
                 self.assertEqual(marker.read_text(),'saved')
                 self.assertFalse(process.forced)

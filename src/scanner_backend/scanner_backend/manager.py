@@ -13,7 +13,7 @@ import time
 
 from .config import validate
 from .pcd import VoxelPreview, read_pcd
-from .processes import ManagedProcess
+from .processes import ManagedProcess, process_failure
 from .replay import ReplayPlayer
 from .storage import CaptureSink, ProjectStore, atomic_json, utc_now
 
@@ -357,7 +357,7 @@ class ScannerManager:
                 topics = [self.config[key] for key in ['lidar_topic', 'imu_topic', 'cloud_topic', 'odom_topic']]
                 topics += ['/tf', '/tf_static', '/path']
                 command = ['ros2', 'bag', 'record', '--storage', self.config['bag_storage'],
-                           '--output', str(path / 'raw'), '--node-name', 'scanner_recorder'] + list(dict.fromkeys(topics))
+                           '--output', str(path / 'raw')] + list(dict.fromkeys(topics))
                 self.recorder = self.process_factory('recorder', command, path / 'logs/recorder.log', self.log).start()
                 extension = '.mcap' if self.config['bag_storage'] == 'mcap' else '.db3'
                 deadline = time.monotonic() + float(self.config['recorder_start_timeout'])
@@ -366,7 +366,7 @@ class ScannerManager:
                         self._finalize_scan(self.pending_fault)
                         return
                     if not self.recorder.alive() or time.monotonic() > deadline:
-                        raise RuntimeError('录包未能启动，请查看 recorder.log；确认已安装录包存储插件')
+                        raise RuntimeError(process_failure(self.recorder, '录包未能启动'))
                 command = ['ros2', 'run', 'point_lio', 'pointlio_mapping', '--ros-args',
                            '--params-file', str(path / 'config/pointlio.yaml'),
                            '--params-file', str(path / 'config/pointlio.override.yaml'),
@@ -383,9 +383,9 @@ class ScannerManager:
                 if not self.connected():
                     raise RuntimeError('初始化期间雷达或 IMU 连接中断')
                 if not self.demo and not self.mapper.alive():
-                    raise RuntimeError('Point-LIO 提前退出，请查看 pointlio.log')
+                    raise RuntimeError(process_failure(self.mapper, 'Point-LIO 提前退出'))
                 if not self.demo and not self.recorder.alive():
-                    raise RuntimeError('录包进程提前退出，请查看 recorder.log')
+                    raise RuntimeError(process_failure(self.recorder, '录包进程提前退出'))
                 if time.monotonic() > deadline:
                     raise TimeoutError('Point-LIO 初始化超时，已保存原始数据；检查配置并新建项目重试')
             self.state = 'scanning'
@@ -582,11 +582,13 @@ class ScannerManager:
                           'imu_hz': (self.imu_count - imu) / (now - elapsed)}
             self.rate_reference = (now, self.lidar_count, self.imu_count)
         if self.state == 'scanning':
+            failed = next((process for process in [self.mapper, self.recorder]
+                           if process and not process.alive() and not process.requested_stop), None)
             if not self.connected():
                 self.fault('雷达点云或 IMU 数据中断')
-            elif not self.demo and any(process and not process.alive() and not process.requested_stop
-                                       for process in [self.mapper, self.recorder]):
-                self.fault('建图或录包进程异常退出，请查看项目日志')
+            elif not self.demo and failed:
+                label = '录包进程' if failed is self.recorder else 'Point-LIO 建图进程'
+                self.fault(process_failure(failed, label + '异常退出'))
             elif now - min(self.last_cloud, self.last_odom) > float(self.config['disconnect_timeout']) * 2:
                 self.fault('Point-LIO 输出中断')
         if self.active_id and now - self.last_disk_check >= 2:

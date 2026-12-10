@@ -59,6 +59,10 @@ Point-LIO 配置留空时使用随包安装的 `point_lio/config/mid360.yaml`。
 
 默认 MCAP；如果安装环境不提供 MCAP 插件，先安装 `ros-humble-rosbag2-storage-mcap`，或退出软件后在设置文件将 bag_storage 改成 sqlite3。不能在同一个项目采集中途切换格式。
 
+若录包启动时退出码为 2，查看界面显示的原始错误及该项目 `logs/recorder.log`。`invalid choice: 'mcap'` 表示本机未注册 MCAP 写入插件，可由部署人员执行 `sudo apt-get install ros-humble-rosbag2-storage-mcap`。`unrecognized arguments: --node-name` 表示旧版 rosbag2 不支持该可选参数；新版扫描仪已移除此参数，只使用早期 Humble 也提供的基本录包选项。退出码本身不能区分这两种原因。
+
+修复环境并重新打开软件后，新建项目扫描；已中断项目保持原记录，不续接。后台会在子进程日志记录实际命令，录包快速退出时先等待日志读取线程结束，再将错误末尾与完整日志路径显示到界面。
+
 ## 开发和验证
 
 ~~~bash

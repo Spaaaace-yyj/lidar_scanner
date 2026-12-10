@@ -2,10 +2,34 @@
 import os
 from pathlib import Path
 import signal
+import shlex
 import subprocess
 import sys
 import threading
 import time
+
+
+def process_failure(process, summary):
+    """Keep the recorder's actual stderr visible, including fast CLI failures."""
+    thread = getattr(process, 'thread', None)
+    if not process.alive() and thread and thread is not threading.current_thread():
+        thread.join(timeout=0.5)
+    code = getattr(process, 'exit_code', None)
+    detail = summary + ('（退出码 ' + str(code) + '）' if code is not None else '（等待就绪超时）')
+    logfile = Path(process.logfile)
+    try:
+        with logfile.open('rb') as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - 4096))
+            lines = stream.read().decode('utf-8', errors='replace').splitlines()
+        if lines:
+            detail += '\n' + '\n'.join(lines[-8:])[-2200:]
+    except OSError:
+        pass
+    detail += '\n日志：' + str(logfile)
+    if "invalid choice: 'mcap'" in detail:
+        detail += '\nMCAP 插件不可用，请由部署人员安装 ros-humble-rosbag2-storage-mcap 后重试。'
+    return detail
 
 
 class ManagedProcess:
@@ -23,6 +47,8 @@ class ManagedProcess:
         # Resolve failure before creating a partially managed child.
         log = self.logfile.open('a', encoding='utf-8')
         try:
+            log.write('Command: ' + shlex.join(self.argv) + '\n')
+            log.flush()
             self.process = subprocess.Popen(
                 [sys.executable, '-m', 'scanner_backend.child', '--parent-pid', str(os.getpid()), '--'] + self.argv,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
