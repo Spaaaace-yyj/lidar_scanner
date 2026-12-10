@@ -53,10 +53,16 @@ jobs:
           XDG_RUNTIME_DIR=/tmp/scanner-runtime LIBGL_ALWAYS_SOFTWARE=1 \
             xvfb-run -a -s '-screen 0 1600x1000x24' \
             install/scanner_ui/lib/scanner_ui/scanner_ui --demo --smoke-test /tmp/ui-demo.png
+      - name: ROS recording and real Point-LIO lifecycle with synthetic raw input
+        shell: bash
+        run: |
+          source install/setup.bash
+          ROS_DOMAIN_ID=79 python3 scripts/test_ros_pipeline.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: scanner-validation
           path: |
             /tmp/ui-demo.png
+            /tmp/scanner-ros-acceptance
             log/latest_build

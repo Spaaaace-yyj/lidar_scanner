@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QStandardPaths>
 #include <QFileInfo>
 #include <QLockFile>
 #include <QLocalSocket>
@@ -44,8 +45,13 @@ int main(int argc,char **argv) {
     QStringList arguments{"-m","scanner_backend.app","--socket",socket};
     if (demo) arguments<<"--demo";
     if (!root.isEmpty()) arguments<<"--project-root"<<root;
+    const auto logDirectory=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/lidar_scanner/logs";
+    QDir().mkpath(logDirectory);
+    QProcess backend; backend.setProgram("/usr/bin/python3"); backend.setArguments(arguments);
+    backend.setProcessChannelMode(QProcess::MergedChannels);
+    backend.setStandardOutputFile(logDirectory+"/backend.log",QIODevice::Append);
     qint64 pid=0;
-    if (!existing && !QProcess::startDetached("/usr/bin/python3",arguments,{},&pid)) { QMessageBox::critical(nullptr,"启动失败","无法启动扫描后台服务，请检查安装。"); return 1; }
+    if (!existing && !backend.startDetached(&pid)) { QMessageBox::critical(nullptr,"启动失败","无法启动扫描后台服务，请检查安装。"); return 1; }
   }
   MainWindow window(socket,demo); window.show();
   if (parser.isSet("smoke-test")) window.runSmokeTest(parser.value("smoke-test"));

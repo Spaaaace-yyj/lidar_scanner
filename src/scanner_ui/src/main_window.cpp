@@ -85,6 +85,9 @@ MainWindow::MainWindow(QString socketPath, bool demo, QWidget *parent)
     updateStatus(status_);
   });
   client_->start();
+  QTimer::singleShot(12000,this,[this] {
+    if (!client_->connected()) showError("后台服务未能连接。请关闭并重新打开软件；如仍失败，请检查 ~/.local/share/lidar_scanner/logs/backend.log 或联系部署人员。");
+  });
 }
 
 void MainWindow::buildUi() {
