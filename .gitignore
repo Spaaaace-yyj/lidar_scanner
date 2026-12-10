@@ -1,3 +1,9 @@
 /log/
 /install/
 /build/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+/build-*/
+/projects/
+*.user

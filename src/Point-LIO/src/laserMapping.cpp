@@ -7,6 +7,10 @@
 #include <pcl/point_types.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
+#include <std_srvs/srv/trigger.hpp>
+#include <filesystem>
+#include <iomanip>
+#include <sstream>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_ros/transform_broadcaster.h>
@@ -38,7 +42,8 @@ bool init_map = false, flg_first_scan = true;
 // Time Log Variables
 double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
 
-bool  flg_reset = false, flg_exit = false;
+bool flg_reset = false;
+volatile std::sig_atomic_t flg_exit = 0;
 
 //surf feature in map
 PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
@@ -56,13 +61,13 @@ geometry_msgs::msg::PoseStamped msg_body_pose;
 
 void SigHandle(int sig)
 {
-    flg_exit = true;
-    RCLCPP_WARN(rclcpp::get_logger("point_lio"), "catch sig %d", sig);
-    sig_buffer.notify_all();
+    (void)sig;
+    flg_exit = 1;
 }
 
 inline void dump_lio_state_to_log(FILE *fp)  
 {
+    if (!fp) return;
     V3D rot_ang;
     if (!use_imu_as_input)
     {
@@ -169,6 +174,36 @@ void publish_init_map(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::Sh
 
 PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
 PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
+
+bool save_pending_map(const std::string &name, std::string &message)
+{
+    if (!pcd_save_en) {
+        message = "PCD saving is disabled";
+        return false;
+    }
+    if (pcl_wait_save->empty()) {
+        message = "No pending points; existing PCD chunks are retained";
+        return true;
+    }
+    try {
+        std::filesystem::create_directories(pcd_save_directory);
+        const auto destination = std::filesystem::path(pcd_save_directory) / name;
+        const auto temporary = destination.string() + ".tmp.pcd";
+        pcl::PCDWriter writer;
+        if (writer.writeBinary(temporary, *pcl_wait_save) != 0) {
+            throw std::runtime_error("PCD writer returned an error");
+        }
+        std::filesystem::rename(temporary, destination);
+        message = destination.string();
+        RCLCPP_INFO(node_ptr->get_logger(), "Saved %zu points: %s", pcl_wait_save->size(), message.c_str());
+        return true;
+    } catch (const std::exception &error) {
+        message = error.what();
+        RCLCPP_ERROR(node_ptr->get_logger(), "PCD save failed: %s", message.c_str());
+        return false;
+    }
+}
+
 void publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes)
 {
     if (scan_pub_en)
@@ -220,11 +255,14 @@ void publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>:
         if (pcl_wait_save->size() > 0 && scan_wait_num >= pcd_save_interval)
         {
             pcd_index ++;
-            string all_points_dir(string(string(ROOT_DIR) + "PCD/scans_") + to_string(pcd_index) + string(".pcd"));
-            pcl::PCDWriter pcd_writer;
-            cout << "current scan saved to /PCD/" << all_points_dir << endl;
-            pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
-            pcl_wait_save->clear();
+            std::ostringstream name;
+            name << "scans_" << std::setfill('0') << std::setw(6) << pcd_index << ".pcd";
+            std::string message;
+            if (save_pending_map(name.str(), message)) {
+                pcl_wait_save->clear();
+            } else {
+                flg_exit = 1;
+            }
             scan_wait_num = 0;
         }
     }
@@ -366,10 +404,18 @@ int main(int argc, char** argv)
     Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
     /*** debug record ***/
     FILE *fp;
-    string pos_log_dir = root_dir + "/Log/pos_log.txt";
+    std::filesystem::create_directories(runtime_log_directory);
+    string pos_log_dir = runtime_log_directory + "/pos_log.txt";
     fp = fopen(pos_log_dir.c_str(),"w");
     open_file();
     signal(SIGINT, SigHandle);
+    signal(SIGTERM, SigHandle);
+    auto save_map_service = node_ptr->create_service<std_srvs::srv::Trigger>(
+        "/point_lio/save_map",
+        [](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+           std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+            response->success = save_pending_map("scans.pcd", response->message);
+        });
     /*** ROS subscribe initialization ***/
     rclcpp::Subscription<livox_ros_driver2::msg::CustomMsg>::SharedPtr sub_pcl_custom;
 rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_pcl_standard;
@@ -1060,11 +1106,10 @@ while (rclcpp::ok() && !flg_exit)
     /* 2. noted that pcd save will influence the real-time performences **/
     if (pcl_wait_save->size() > 0 && pcd_save_en)
     {
-        string file_name = string("scans.pcd");
-        string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
-        pcl::PCDWriter pcd_writer;
-        pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+        std::string message;
+        save_pending_map("scans.pcd", message);
     }
+    if (fp) fclose(fp);
     rclcpp::shutdown();
     return 0;
 }

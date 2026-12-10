@@ -1,0 +1,67 @@
+import argparse
+import asyncio
+from pathlib import Path
+import signal
+
+from .config import load_config
+from .ipc import IpcServer, default_socket
+from .manager import ScannerManager
+
+
+async def serve(args):
+    config_path = Path(args.config).expanduser() if args.config else Path.home() / '.config/lidar_scanner/settings.json'
+    config = load_config(config_path, args.project_root)
+    socket_path = args.socket or default_socket(args.demo)
+    # Lock before project recovery: a second UI must never recover a live session.
+    try:
+        ownership = IpcServer.acquire_lock(socket_path)
+    except RuntimeError as error:
+        print(str(error), flush=True)
+        return
+    manager = ScannerManager(config, demo=args.demo, config_path=config_path)
+    server = IpcServer(manager, socket_path)
+    server.lockfile = ownership
+    await server.start()
+    done = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    manager.shutdown_callback = lambda: loop.call_soon_threadsafe(done.set)
+    for sig in [signal.SIGINT, signal.SIGTERM]:
+        loop.add_signal_handler(sig, done.set)
+    try:
+        if args.demo:
+            from .demo import DemoBridge
+            manager.attach_bridge(DemoBridge(manager))
+        else:
+            try:
+                from .ros_bridge import RosBridge
+                manager.attach_bridge(RosBridge(manager))
+            except Exception as error:
+                manager.ros_error = 'ROS 2 接口不可用：' + str(error) + '。离线工程和 PCD 查看仍可使用。'
+                manager.log('application', manager.ros_error)
+        print('Lidar Scanner backend ready: ' + str(server.path), flush=True)
+        while not done.is_set():
+            manager.tick()
+            try:
+                await asyncio.wait_for(done.wait(), timeout=0.2)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await asyncio.to_thread(manager.close)
+        await server.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Lidar Scanner local control service')
+    parser.add_argument('--demo', action='store_true', help='Explicit synthetic mode; no hardware or ROS bag')
+    parser.add_argument('--socket', default='')
+    parser.add_argument('--config', default='')
+    parser.add_argument('--project-root', default='')
+    args = parser.parse_args()
+    try:
+        asyncio.run(serve(args))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == '__main__':
+    main()

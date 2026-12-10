@@ -1,0 +1,22 @@
+{
+  "project_root": "~/LidarScannerProjects",
+  "lidar_ip": "192.168.1.10",
+  "host_ip": "192.168.1.20",
+  "configure_dest": false,
+  "pointlio_config": "",
+  "lidar_topic": "/livox/lidar",
+  "imu_topic": "/livox/imu",
+  "cloud_topic": "/cloud_registered",
+  "odom_topic": "/aft_mapped_to_init",
+  "map_frame": "camera_init",
+  "disconnect_timeout": 3.0,
+  "initialization_timeout": 45.0,
+  "recorder_start_timeout": 15.0,
+  "minimum_free_bytes": 1073741824,
+  "capture_queue_bytes": 67108864,
+  "preview_voxel": 0.12,
+  "preview_max_points": 120000,
+  "preview_cache_points": 350000,
+  "pcd_interval": 100,
+  "bag_storage": "mcap"
+}

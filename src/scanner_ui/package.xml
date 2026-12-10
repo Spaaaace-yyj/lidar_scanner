@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>scanner_ui</name>
+  <version>0.1.0</version>
+  <description>Chinese Qt/VTK desktop front end for the handheld LiDAR scanner.</description>
+  <maintainer email="yyj051101@outlook.com">Spaaaace</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>qtbase5-dev</depend>
+  <depend>libqt5-opengl-dev</depend>
+  <depend>libvtk-qt</depend>
+  <exec_depend>scanner_backend</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

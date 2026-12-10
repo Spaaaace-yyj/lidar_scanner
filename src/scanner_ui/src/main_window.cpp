@@ -1,0 +1,383 @@
+#include "scanner_ui/main_window.hpp"
+#include "scanner_ui/client.hpp"
+#include "scanner_ui/cloud_view.hpp"
+#include <QApplication>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QFrame>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMap>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSlider>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QTimer>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <cmath>
+
+namespace {
+QString phaseName(const QString &state) {
+  const QMap<QString, QString> labels{{"idle", "待机"}, {"ready", "准备就绪"}, {"starting", "准备录制"},
+    {"initializing", "初始化中 · 请保持静止"}, {"scanning", "正在建图"}, {"finalizing", "正在保存，请勿断电"},
+    {"viewing", "项目查看"}, {"replaying", "项目回放"}, {"error", "采集已中断"}};
+  return labels.value(state, state);
+}
+QString projectState(const QString &state) {
+  return QMap<QString, QString>{{"draft", "未开始"}, {"starting", "准备中"}, {"recording", "采集中"},
+    {"finalizing", "保存中"}, {"completed", "已完成"}, {"interrupted", "已中断 · 数据已保留"}}.value(state, state);
+}
+QString clockText(double seconds) {
+  const auto value = static_cast<int>(seconds);
+  return QString("%1:%2:%3").arg(value / 3600, 2, 10, QChar('0'))
+    .arg((value / 60) % 60, 2, 10, QChar('0')).arg(value % 60, 2, 10, QChar('0'));
+}
+QPushButton *button(const QString &text, const QString &name, QWidget *parent = nullptr) {
+  auto *result = new QPushButton(text, parent); result->setObjectName(name); result->setCursor(Qt::PointingHandCursor); return result;
+}
+QLabel *metricCard(QHBoxLayout *layout, const QString &title) {
+  auto *frame = new QFrame; frame->setObjectName("metricCard");
+  auto *column = new QVBoxLayout(frame); column->setContentsMargins(15, 10, 15, 10);
+  auto *label = new QLabel(title); label->setObjectName("muted");
+  auto *value = new QLabel("—"); value->setObjectName("metricValue");
+  column->addWidget(label); column->addWidget(value); layout->addWidget(frame, 1); return value;
+}
+}
+
+MainWindow::MainWindow(QString socketPath, bool demo, QWidget *parent)
+  : QMainWindow(parent), client_(new ScannerClient(std::move(socketPath), this)), demo_(demo) {
+  setWindowTitle(demo ? "Lidar Scanner · 演示模式" : "Lidar Scanner · 手持建图工作台");
+  resize(1440, 900); setMinimumSize(1120, 720);
+  buildUi();
+  connect(client_, &ScannerClient::eventReceived, this, &MainWindow::handleEvent);
+  connect(client_, &ScannerClient::requestFailed, this, &MainWindow::showError);
+  connect(client_, &ScannerClient::connectedToBackend, this, [this] {
+    refreshProjects();
+    client_->call("settings.get", {}, [this](const auto &value) { settings_ = value.toObject(); });
+    client_->call("status", {}, [this](const auto &value) {
+      updateStatus(value.toObject());
+      const auto id = status_["selected_project"].toString();
+      if (!id.isEmpty()) client_->call("project.info", {{"id", id}}, [this](const auto &item) { updateProject(item.toObject()); });
+    });
+  });
+  connect(client_, &ScannerClient::disconnectedFromBackend, this, [this] {
+    connection_->setText("后台服务重连中");
+    if (closing_) { QTimer::singleShot(0, qApp, [this] { qApp->exit(smoke_ && !smokePassed_ ? 2 : 0); }); return; }
+    banner_->setText("后台连接中断，正在重新连接。采集期间请勿直接断电。"); banner_->show();
+    updateStatus(status_);
+  });
+  client_->start();
+}
+
+void MainWindow::buildUi() {
+  setStyleSheet(R"(
+    QMainWindow, QWidget { background: #0c1422; color: #d9e5f1; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; font-size: 13px; }
+    QFrame#sidebar { background: #111d2e; border-right: 1px solid #243247; }
+    QLabel#brand { color: #f5f9ff; font-size: 22px; font-weight: 700; letter-spacing: 2px; }
+    QLabel#muted { color: #8194aa; font-size: 11px; }
+    QLabel#title { color: #eff6ff; font-size: 18px; font-weight: 600; }
+    QLabel#badge { color: #62d3ff; background: #173048; border-radius: 10px; padding: 5px 12px; }
+    QLabel#banner { color: #f2cd85; background: #382f20; border: 1px solid #65502f; border-radius: 6px; padding: 9px; }
+    QFrame#metricCard { background: #152235; border: 1px solid #213249; border-radius: 8px; }
+    QLabel#metricValue { color: #f0f7ff; font-size: 23px; font-weight: 500; }
+    QPushButton { background: #19283c; border: 1px solid #2e425c; border-radius: 6px; padding: 8px 13px; color: #dce8f5; }
+    QPushButton:hover { background: #243a55; border-color: #45749a; }
+    QPushButton:pressed { background: #102237; }
+    QPushButton:disabled { color: #52667b; background: #111d2c; border-color: #223146; }
+    QPushButton#primary, QPushButton#newProject { background: #2689d5; color: white; border-color: #2689d5; font-weight: 600; }
+    QPushButton#primary:hover, QPushButton#newProject:hover { background: #35a2ec; }
+    QPushButton#stopScan { background: #462833; color: #ffb8b8; border-color: #704050; }
+    QListWidget { background: transparent; border: none; outline: none; }
+    QListWidget::item { border-radius: 7px; padding: 8px; margin: 3px 0; color: #9eb0c4; }
+    QListWidget::item:selected { background: #1d3854; color: #eff8ff; }
+    QListWidget::item:hover { background: #1a2b42; }
+    QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: #142236; border: 1px solid #30445e; border-radius: 5px; padding: 6px; selection-background-color: #287eb7; }
+    QComboBox::drop-down { border: none; width: 22px; }
+    QComboBox QAbstractItemView { background: #182b42; selection-background-color: #275178; }
+    QSlider::groove:horizontal { height: 5px; border-radius: 2px; background: #24374c; }
+    QSlider::sub-page:horizontal { background: #369fe1; border-radius: 2px; }
+    QSlider::handle:horizontal { width: 13px; margin: -5px 0; border-radius: 6px; background: #bdeaff; }
+    QPlainTextEdit { background: #09111d; color: #91abc1; border: none; font-family: monospace; font-size: 11px; }
+    QDialog { background: #111e30; }
+    QMenu { background: #15263b; border: 1px solid #31455e; padding: 5px; }
+    QMenu::item { padding: 7px 20px; } QMenu::item:selected { background: #244a6b; }
+    QDockWidget { color: #a5bbcf; }
+    QCheckBox { spacing: 7px; } QCheckBox::indicator { width: 15px; height: 15px; }
+  )");
+  auto *root = new QWidget; setCentralWidget(root);
+  auto *horizontal = new QHBoxLayout(root); horizontal->setContentsMargins(0,0,0,0); horizontal->setSpacing(0);
+  auto *sidebar = new QFrame; sidebar->setObjectName("sidebar"); sidebar->setFixedWidth(278);
+  auto *side = new QVBoxLayout(sidebar); side->setContentsMargins(18,24,18,18); side->setSpacing(14);
+  auto *brand = new QLabel("LIDAR SCANNER"); brand->setObjectName("brand");
+  side->addWidget(brand); auto *subtitle = new QLabel("手持建图工作台  /  0.1"); subtitle->setObjectName("muted"); side->addWidget(subtitle);
+  if (demo_) { auto *demo = new QLabel("演示模式 · 仅使用合成数据"); demo->setStyleSheet("color:#efbd73; padding:5px 0;"); side->addWidget(demo); }
+  auto *create = button("＋  新建扫描项目", "newProject"); side->addWidget(create);
+  connect(create, &QPushButton::clicked, this, &MainWindow::createProject);
+  auto *row = new QHBoxLayout; auto *caption = new QLabel("项目空间"); caption->setObjectName("muted"); row->addWidget(caption); row->addStretch();
+  auto *refresh = button("刷新", "refreshProjects"); row->addWidget(refresh); side->addLayout(row);
+  connect(refresh, &QPushButton::clicked, this, &MainWindow::refreshProjects);
+  projects_ = new QListWidget; projects_->setObjectName("projectList"); projects_->setContextMenuPolicy(Qt::CustomContextMenu);
+  side->addWidget(projects_, 1);
+  connect(projects_, &QListWidget::itemClicked, this, [this] { openSelectedProject(); });
+  connect(projects_, &QListWidget::customContextMenuRequested, this, [this](const QPoint &position) {
+    auto *item = projects_->itemAt(position); if (!item) return; projects_->setCurrentItem(item);
+    QMenu menu; auto *rename = menu.addAction("重命名项目"); auto *exportProject = menu.addAction("导出完整工程…");
+    auto *folder = menu.addAction("在文件管理器中打开"); menu.addSeparator(); auto *trash = menu.addAction("移入回收站");
+    auto *choice = menu.exec(projects_->viewport()->mapToGlobal(position)); const auto id = selectedListId();
+    if (choice == rename) {
+      bool ok = false; const auto name = QInputDialog::getText(this,"重命名项目","项目名称",QLineEdit::Normal,item->text().section('\n',0,0),&ok);
+      if (ok) client_->call("project.rename",{{"id",id},{"name",name}},[this](const auto &) { refreshProjects(); });
+    } else if (choice == exportProject) {
+      const auto destination = QFileDialog::getExistingDirectory(this,"导出到目录");
+      if (!destination.isEmpty()) client_->call("project.export",{{"id",id},{"destination",destination}});
+    } else if (choice == folder) {
+      for (const auto &value : projectList_) if (value.toObject()["id"].toString()==id) QDesktopServices::openUrl(QUrl::fromLocalFile(value.toObject()["path"].toString()));
+    } else if (choice == trash && QMessageBox::question(this,"移入回收站","项目会移到项目目录的 .trash 中，可以手动恢复。继续吗？")==QMessageBox::Yes) {
+      client_->call("project.trash",{{"id",id}},[this](const auto &) { refreshProjects(); project_={}; updateStatus(status_); });
+    }
+  });
+  auto *openExternal = button("打开外部 PCD…", "externalPcd"); side->addWidget(openExternal);
+  connect(openExternal,&QPushButton::clicked,this,[this] {
+    const auto path=QFileDialog::getOpenFileName(this,"打开点云文件",{},"点云文件 (*.pcd)");
+    if (!path.isEmpty()) client_->call("pcd.open",{{"path",path}});
+  });
+  auto *settings = button("设备与存储设置", "settings"); side->addWidget(settings);
+  connect(settings,&QPushButton::clicked,this,&MainWindow::settings);
+  horizontal->addWidget(sidebar);
+
+  auto *content = new QWidget; auto *body = new QVBoxLayout(content); body->setContentsMargins(22,20,22,16); body->setSpacing(12);
+  auto *heading = new QHBoxLayout; auto *title = new QLabel("扫描工作区"); title->setObjectName("title"); heading->addWidget(title); heading->addStretch();
+  connection_ = new QLabel("正在连接后台服务"); connection_->setObjectName("badge"); heading->addWidget(connection_); body->addLayout(heading);
+  auto *controls = new QHBoxLayout;
+  startDriver_=button("连接雷达","startDriver"); stopDriver_=button("停止雷达","stopDriver"); restartDriver_=button("重启雷达","restartDriver");
+  startScan_=button("开始建图","primary"); stopScan_=button("结束并保存","stopScan");
+  for (auto *item : {startDriver_,stopDriver_,restartDriver_}) controls->addWidget(item);
+  controls->addStretch(); controls->addWidget(startScan_); controls->addWidget(stopScan_); body->addLayout(controls);
+  connect(startDriver_,&QPushButton::clicked,this,[this] { client_->call("driver.start"); });
+  connect(stopDriver_,&QPushButton::clicked,this,[this] { client_->call("driver.stop"); });
+  connect(restartDriver_,&QPushButton::clicked,this,[this] {
+    if (!status_["active_project"].toString().isEmpty() && QMessageBox::question(this,"重启雷达","重启会结束当前项目并保存已有数据。之后需要新建项目扫描。继续吗？")!=QMessageBox::Yes) return;
+    client_->call("driver.restart");
+  });
+  connect(startScan_,&QPushButton::clicked,this,[this] { client_->call("scan.start"); });
+  connect(stopScan_,&QPushButton::clicked,this,[this] { client_->call("scan.stop"); });
+  banner_=new QLabel; banner_->setObjectName("banner"); banner_->setWordWrap(true); banner_->hide(); body->addWidget(banner_);
+  auto *metrics = new QHBoxLayout; metrics->setSpacing(9);
+  lidarRate_=metricCard(metrics,"雷达 / Hz"); imuRate_=metricCard(metrics,"IMU / Hz"); points_=metricCard(metrics,"采集点数");
+  duration_=metricCard(metrics,"采集时间"); disk_=metricCard(metrics,"可用存储 / GiB"); body->addLayout(metrics);
+  auto *viewControls = new QHBoxLayout;
+  phase_=new QLabel("待机"); phase_->setObjectName("muted"); viewControls->addWidget(phase_); viewControls->addStretch();
+  auto *follow = new QCheckBox("跟随里程计"); follow->setChecked(true); viewControls->addWidget(follow);
+  auto *colors = new QComboBox; colors->addItems({"高度着色","强度着色","单色"}); viewControls->addWidget(colors);
+  auto *fit=button("适应地图","fitMap"); auto *top=button("俯视","topView"); viewControls->addWidget(fit); viewControls->addWidget(top); body->addLayout(viewControls);
+  view_=new CloudView; body->addWidget(view_,1);
+  connect(follow,&QCheckBox::toggled,view_,&CloudView::setFollow);
+  connect(colors,qOverload<int>(&QComboBox::currentIndexChanged),view_,&CloudView::setColorMode);
+  connect(fit,&QPushButton::clicked,view_,&CloudView::fitMap); connect(top,&QPushButton::clicked,view_,&CloudView::topView);
+  auto *hint=new QLabel("左键旋转 · 中键平移 · 滚轮缩放 · 关闭跟随后可自由查看"); hint->setObjectName("muted"); body->addWidget(hint);
+  auto *projectRow=new QHBoxLayout; projectTitle_=new QLabel("新建项目开始扫描，或从左侧打开已有项目"); projectTitle_->setObjectName("title"); projectRow->addWidget(projectTitle_,1);
+  replay_=button("回放项目","openReplay"); projectRow->addWidget(replay_); body->addLayout(projectRow);
+  projectInfo_=new QLabel; projectInfo_->setWordWrap(true); projectInfo_->setObjectName("muted"); body->addWidget(projectInfo_);
+  auto *fileRow=new QHBoxLayout; pcdFiles_=new QComboBox; pcdFiles_->setMinimumWidth(240); fileRow->addWidget(pcdFiles_,1);
+  openPcd_=button("查看 PCD","openPcd"); fileRow->addWidget(openPcd_); body->addLayout(fileRow);
+  connect(openPcd_,&QPushButton::clicked,this,[this] {
+    const auto path=pcdFiles_->currentData().toString(); if (!path.isEmpty()) client_->call("pcd.open",{{"path",path}});
+  });
+  connect(replay_,&QPushButton::clicked,this,[this] { if (!project_.isEmpty()) client_->call("replay.open",{{"id",project_["id"]}}); });
+  auto *playback = new QHBoxLayout; play_=button("播放","playPause"); playback->addWidget(play_);
+  speed_=new QComboBox; speed_->addItems({"0.25×","0.5×","1×","2×","4×"}); speed_->setCurrentIndex(2); playback->addWidget(speed_);
+  slider_=new QSlider(Qt::Horizontal); slider_->setRange(0,10000); slider_->setObjectName("replayTimeline"); playback->addWidget(slider_,1);
+  timeline_=new QLabel("00:00:00 / 00:00:00"); timeline_->setObjectName("muted"); playback->addWidget(timeline_); body->addLayout(playback);
+  connect(play_,&QPushButton::clicked,this,[this] { client_->call(replayState_["playing"].toBool()?"replay.pause":"replay.play"); });
+  connect(speed_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int index) {
+    const double rates[]{.25,.5,1,2,4}; if (status_["state"].toString()=="replaying") client_->call("replay.speed",{{"speed",rates[index]}});
+  });
+  connect(slider_,&QSlider::sliderReleased,this,[this] { client_->call("replay.seek",{{"position",replayState_["duration"].toDouble()*slider_->value()/10000.0}}); });
+  horizontal->addWidget(content,1);
+  auto *dock = new QDockWidget("运行日志",this); logs_=new QPlainTextEdit; logs_->setReadOnly(true); logs_->setMaximumBlockCount(1200); dock->setWidget(logs_);
+  addDockWidget(Qt::BottomDockWidgetArea,dock); dock->hide();
+  auto *logButton=button("查看运行日志","logs"); side->addWidget(logButton);
+  connect(logButton,&QPushButton::clicked,this,[dock] { dock->setVisible(!dock->isVisible()); });
+  if (demo_) { auto *disconnect=button("演示：模拟断联","demoFault"); side->addWidget(disconnect); connect(disconnect,&QPushButton::clicked,this,[this] { client_->call("demo.disconnect"); }); }
+  updateStatus({});
+}
+
+void MainWindow::handleEvent(const QString &event,const QJsonValue &data) {
+  const auto object=data.toObject();
+  if (event=="status") updateStatus(object);
+  else if (event=="projects") updateProjects(data.toArray());
+  else if (event=="project") updateProject(object);
+  else if (event=="cloud") view_->setCloud(QByteArray::fromBase64(object["xyzi"].toString().toLatin1()));
+  else if (event=="pose") view_->setPose(object["pose"].toArray());
+  else if (event=="view.reset") view_->resetScene();
+  else if (event=="error") showError(object["message"].toString());
+  else if (event=="log") logs_->appendPlainText(object["time"].toString()+" ["+object["source"].toString()+"] "+object["text"].toString());
+  else if (event=="exported") { banner_->setText("工程已导出到："+object["path"].toString()); banner_->show(); }
+  else if (event=="pcd.loaded") {
+    pcdLoaded_=true;
+    projectInfo_->setText(QString("%1  ·  总点数 %2  ·  预览 %3 点").arg(object["path"].toString())
+                         .arg(object["total_points"].toDouble(),0,'f',0).arg(object["preview_points"].toInt()));
+    view_->fitMap();
+  } else if (event=="replay") {
+    replayState_=object;
+    play_->setText(object["playing"].toBool()?"暂停":"播放");
+    const double length=object["duration"].toDouble();
+    if (!slider_->isSliderDown()) slider_->setValue(length>0?static_cast<int>(object["position"].toDouble()/length*10000):0);
+    timeline_->setText(object["rebuilding"].toBool()?"正在定位并重建预览…":clockText(object["position"].toDouble())+" / "+clockText(length));
+  }
+}
+
+void MainWindow::updateStatus(const QJsonObject &value) {
+  status_=value;
+  const bool available=client_->connected();
+  const bool busy=!value["operation"].toString().isEmpty();
+  const bool active=!value["active_project"].toString().isEmpty();
+  const bool running=value["driver_running"].toBool();
+  connection_->setText(!available?"后台服务连接中":value["connected"].toBool()?"● 雷达与 IMU 已连接":running?"等待雷达数据":"雷达未启动");
+  const QMap<QString,QString> operations{{"driver_start","连接雷达"},{"driver_stop","停止雷达"},
+    {"driver_restart","重启雷达"},{"scan_start","准备建图"},{"scan_stop","保存项目"},
+    {"fault_save","保存故障前数据"},{"export","导出项目"},{"load_pcd","读取点云"},
+    {"open_replay","打开回放"},{"shutdown","保存并退出"}};
+  phase_->setText(phaseName(value["state"].toString())+(busy?"  /  "+operations.value(value["operation"].toString(),"处理中"):QString()));
+  startDriver_->setEnabled(available&&!busy&&!running);
+  stopDriver_->setEnabled(available&&!busy&&running&&!active);
+  restartDriver_->setEnabled(available&&!busy);
+  startScan_->setEnabled(available&&!busy&&!active&&value["connected"].toBool()&&project_["status"].toString()=="draft");
+  stopScan_->setEnabled(available&&active&&value["state"].toString()!="finalizing");
+  projects_->setEnabled(available&&!active&&!busy);
+  replay_->setEnabled(available&&!active&&!busy&&project_["has_replay"].toBool());
+  openPcd_->setEnabled(available&&!active&&!busy&&pcdFiles_->count()>0);
+  const bool replay=value["state"].toString()=="replaying";
+  for (QWidget *widget : QList<QWidget *>{play_,speed_,slider_}) widget->setEnabled(available&&replay&&!busy);
+  lidarRate_->setText(QString::number(value["rates"].toObject()["lidar_hz"].toDouble(),'f',1));
+  imuRate_->setText(QString::number(value["rates"].toObject()["imu_hz"].toDouble(),'f',0));
+  points_->setText(QString::number(active?value["point_count"].toDouble():project_["point_count"].toDouble(),'f',0));
+  duration_->setText(clockText(active?value["duration"].toDouble():project_["duration"].toDouble()));
+  disk_->setText(QString::number(value["free_bytes"].toDouble()/(1024.0*1024*1024),'f',1));
+  if (!value["error"].toString().isEmpty()) { banner_->setText(value["error"].toString()); banner_->show(); }
+  else if (!value["ros_error"].toString().isEmpty()) { banner_->setText(value["ros_error"].toString()); banner_->show(); }
+  else if (available) banner_->hide();
+}
+
+void MainWindow::updateProjects(const QJsonArray &values) {
+  projectList_=values;
+  const auto selected=status_["selected_project"].toString();
+  projects_->clear();
+  for (const auto &value : values) {
+    const auto object=value.toObject();
+    auto *item=new QListWidgetItem(object["name"].toString()+"\n"+projectState(object["status"].toString()),projects_);
+    item->setData(Qt::UserRole,object["id"]); item->setSizeHint(QSize(230,66));
+    item->setToolTip(object["path"].toString());
+    if (object["id"].toString()==selected) projects_->setCurrentItem(item);
+  }
+}
+
+void MainWindow::updateProject(const QJsonObject &value) {
+  project_=value; projectTitle_->setText(value["name"].toString());
+  projectInfo_->setText(projectState(value["status"].toString())+"  ·  "+value["path"].toString());
+  pcdFiles_->clear();
+  for (const auto &value : value["pcd_files"].toArray()) { const auto item=value.toObject(); pcdFiles_->addItem(item["name"].toString(),item["path"]); }
+  updateStatus(status_);
+}
+void MainWindow::refreshProjects() { client_->call("projects.list",{},[this](const auto &value) { updateProjects(value.toArray()); }); }
+QString MainWindow::selectedListId() const { return projects_->currentItem()?projects_->currentItem()->data(Qt::UserRole).toString():QString(); }
+void MainWindow::openSelectedProject() {
+  const auto id=selectedListId(); if (id.isEmpty()) return;
+  client_->call("project.open",{{"id",id}},[this](const auto &value) {
+    const auto files=value.toObject()["pcd_files"].toArray();
+    if (!files.isEmpty()) client_->call("pcd.open",{{"path",files.first().toObject()["path"]}});
+  });
+}
+void MainWindow::createProject() {
+  bool ok=false;
+  const auto name=QInputDialog::getText(this,"新建扫描项目","项目名称",QLineEdit::Normal,
+    QDateTime::currentDateTime().toString("yyyy-MM-dd 扫描"),&ok);
+  if (ok) client_->call("project.create",{{"name",name}});
+}
+
+void MainWindow::settings() {
+  QDialog dialog(this); dialog.setWindowTitle("设备与存储设置"); dialog.setMinimumWidth(600);
+  auto *layout=new QVBoxLayout(&dialog); auto *form=new QFormLayout; form->setSpacing(14);
+  auto *lidar=new QLineEdit(settings_["lidar_ip"].toString()); auto *host=new QLineEdit(settings_["host_ip"].toString());
+  auto *root=new QLineEdit(settings_["project_root"].toString()); auto *config=new QLineEdit(settings_["pointlio_config"].toString());
+  config->setPlaceholderText("留空使用随软件安装的 MID360 配置");
+  auto *destination=new QCheckBox("启动时写入本机的数据接收地址"); destination->setChecked(settings_["configure_dest"].toBool());
+  auto *maximum=new QSpinBox; maximum->setRange(1000,500000); maximum->setSingleStep(10000); maximum->setValue(settings_["preview_max_points"].toInt(120000));
+  auto *voxel=new QDoubleSpinBox; voxel->setRange(.01,10); voxel->setDecimals(2); voxel->setSingleStep(.02); voxel->setValue(settings_["preview_voxel"].toDouble(.12));
+  form->addRow("雷达 IP",lidar); form->addRow("电脑网口 IP",host); form->addRow("设备目的地址",destination);
+  form->addRow("项目存储目录",root); form->addRow("高级：建图配置文件",config); form->addRow("预览最大点数",maximum); form->addRow("预览体素 / 米",voxel);
+  layout->addLayout(form); auto *note=new QLabel("修改设置前，请停止雷达和回放。预览设置只影响显示，原始数据会完整保存。"); note->setWordWrap(true); note->setObjectName("muted"); layout->addWidget(note);
+  auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel); layout->addWidget(buttons);
+  connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept); connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+  if (dialog.exec()!=QDialog::Accepted) return;
+  const QJsonObject changes{{"lidar_ip",lidar->text()},{"host_ip",host->text()},{"project_root",root->text()},
+    {"pointlio_config",config->text()},{"configure_dest",destination->isChecked()},
+    {"preview_max_points",maximum->value()},{"preview_cache_points",std::max(350000,maximum->value())},{"preview_voxel",voxel->value()}};
+  client_->call("settings.update",changes,[this](const auto &value) { settings_=value.toObject(); project_={}; refreshProjects(); });
+}
+
+void MainWindow::showError(const QString &message) {
+  banner_->setText(message); banner_->show(); logs_->appendPlainText("[错误] "+message);
+  if (smoke_) { qCritical("UI smoke failure: %s",qPrintable(message)); client_->call("shutdown"); QTimer::singleShot(1000,qApp,[]{qApp->exit(2);}); }
+  else QMessageBox::warning(this,"操作提示",message);
+}
+
+void MainWindow::closeEvent(QCloseEvent *event) {
+  if (closing_ || !client_->connected()) { event->accept(); return; }
+  if (!status_["active_project"].toString().isEmpty() && QMessageBox::question(this,"保存后退出","当前项目正在采集。结束采集、保存数据并退出吗？")!=QMessageBox::Yes) { event->ignore(); return; }
+  event->ignore(); closing_=true;
+  banner_->setText("正在保存数据并停止后台服务，请勿断电…"); banner_->show();
+  client_->call("shutdown");
+}
+
+void MainWindow::runSmokeTest(const QString &path) {
+  smoke_=true; smokePath_=path; smokeClock_.start();
+  auto *timer=new QTimer(this); timer->setInterval(100);
+  connect(timer,&QTimer::timeout,this,[this,timer] {
+    if (smokeClock_.elapsed()>45000) { qCritical("UI smoke timed out at stage %d",smokeStage_); client_->call("shutdown"); qApp->exit(2); return; }
+    const auto state=status_["state"].toString(); const bool busy=!status_["operation"].toString().isEmpty();
+    if (smokeStage_==0 && client_->connected()) {
+      smokeStage_=1;
+      client_->call("project.create",{{"name","演示 · 室内扫描项目"}},[this](const auto &value){smokeProject_=value.toObject()["id"].toString();});
+      client_->call("driver.start");
+    } else if (smokeStage_==1 && !busy && status_["connected"].toBool() && !smokeProject_.isEmpty()) {
+      smokeStage_=2; client_->call("scan.start");
+    } else if (smokeStage_==2 && state=="scanning" && !busy && status_["duration"].toDouble()>2 && view_->pointCount()>0) {
+      QDir().mkpath(QFileInfo(smokePath_).absolutePath());
+      if (!grab().save(smokePath_)) { qCritical("Cannot save UI smoke screenshot"); qApp->exit(2); return; }
+      smokeStage_=3; client_->call("scan.stop");
+    } else if (smokeStage_==3 && !busy && state=="viewing" && status_["active_project"].toString().isEmpty()) {
+      smokeStage_=4; client_->call("replay.open",{{"id",smokeProject_}});
+    } else if (smokeStage_==4 && state=="replaying" && !busy && replayState_["duration"].toDouble()>0) {
+      smokeStage_=5; client_->call("replay.play");
+    } else if (smokeStage_==5 && replayState_["position"].toDouble()>.3) {
+      smokeStage_=6; client_->call("replay.pause"); client_->call("replay.seek",{{"position",replayState_["duration"].toDouble()/2}});
+    } else if (smokeStage_==6 && !replayState_["rebuilding"].toBool() &&
+               std::abs(replayState_["position"].toDouble()-replayState_["duration"].toDouble()/2)<.05 && view_->pointCount()>0) {
+      smokeStage_=7; pcdLoaded_=false;
+      client_->call("pcd.open",{{"path",project_["path"].toString()+"/map.pcd"}});
+    } else if (smokeStage_==7 && pcdLoaded_ && !busy && state=="viewing") {
+      timer->stop(); smokePassed_=true; closing_=true;
+      qInfo("UI smoke passed: live preview, save, replay, seek and PCD load"); client_->call("shutdown");
+    }
+  });
+  timer->start();
+}

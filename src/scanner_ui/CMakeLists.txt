@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(scanner_ui LANGUAGES C CXX)
+option(SCANNER_STANDALONE "Build the Qt application outside a ROS workspace" OFF)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+if(NOT SCANNER_STANDALONE)
+  find_package(ament_cmake REQUIRED)
+endif()
+find_package(Qt5 5.12 REQUIRED COMPONENTS Core Gui Widgets Network OpenGL)
+find_package(VTK 9 REQUIRED COMPONENTS
+  CommonCore CommonDataModel FiltersSources InteractionStyle
+  RenderingCore RenderingOpenGL2 RenderingAnnotation RenderingFreeType GUISupportQt)
+add_executable(scanner_ui
+  src/main.cpp src/main_window.cpp src/cloud_view.cpp src/client.cpp
+  include/scanner_ui/main_window.hpp include/scanner_ui/cloud_view.hpp include/scanner_ui/client.hpp)
+target_include_directories(scanner_ui PRIVATE include)
+target_link_libraries(scanner_ui PRIVATE Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Network Qt5::OpenGL ${VTK_LIBRARIES})
+target_compile_options(scanner_ui PRIVATE -Wall -Wextra -Wpedantic)
+vtk_module_autoinit(TARGETS scanner_ui MODULES ${VTK_LIBRARIES})
+if(SCANNER_STANDALONE)
+  install(TARGETS scanner_ui RUNTIME DESTINATION bin)
+else()
+  install(TARGETS scanner_ui DESTINATION lib/${PROJECT_NAME})
+  ament_package()
+endif()

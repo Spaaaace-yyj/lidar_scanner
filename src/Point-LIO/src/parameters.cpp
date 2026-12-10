@@ -12,6 +12,7 @@ std::vector<double> extrinR(9, 0.0);
 state_input state_in;
 state_output state_out;
 std::string lid_topic, imu_topic;
+std::string pcd_save_directory, runtime_log_directory;
 bool prop_at_freq_of_imu = true, check_satu = true, con_frame = false, cut_frame = false;
 bool use_imu_as_input = false, space_down_sample = true, publish_odometry_without_downsample = false;
 int  init_map_size = 10, con_frame_num = 1;
@@ -112,6 +113,8 @@ void readParameters(rclcpp::Node::SharedPtr nh)
 
   pcd_save_en     = nh->declare_parameter<bool>("pcd_save/pcd_save_en", false);
   pcd_save_interval = nh->declare_parameter<int>("pcd_save/interval", -1);
+  pcd_save_directory = nh->declare_parameter<std::string>("pcd_save/directory", std::string(ROOT_DIR) + "PCD");
+  runtime_log_directory = nh->declare_parameter<std::string>("runtime_log_directory", std::string(ROOT_DIR) + "Log");
 
   lidar_time_inte  = nh->declare_parameter<double>("mapping/lidar_time_inte", 0.1);
   ivox_options_.resolution_ =
@@ -157,8 +160,8 @@ Eigen::Matrix<double, 3, 1> SO3ToEuler(const SO3 &rot)
 void open_file()
 {
 
-    fout_out.open(DEBUG_FILE_DIR("mat_out.txt"),ios::out);
-    fout_imu_pbp.open(DEBUG_FILE_DIR("imu_pbp.txt"),ios::out);
+    fout_out.open(runtime_log_directory + "/mat_out.txt",ios::out);
+    fout_imu_pbp.open(runtime_log_directory + "/imu_pbp.txt",ios::out);
     if (fout_out && fout_imu_pbp)
         cout << "~~~~"<<ROOT_DIR<<" file opened" << endl;
     else

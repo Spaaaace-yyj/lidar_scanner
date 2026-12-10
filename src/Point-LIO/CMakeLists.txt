@@ -3,7 +3,7 @@ project(point_lio)
 
 # ---------- C++ 标准 ----------
 if(NOT CMAKE_CXX_STANDARD)
-  set(CMAKE_CXX_STANDARD 14)
+  set(CMAKE_CXX_STANDARD 17)
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -44,6 +44,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -76,6 +77,7 @@ add_executable(pointlio_mapping
 ament_target_dependencies(pointlio_mapping
   rclcpp
   std_msgs
+  std_srvs
   sensor_msgs
   geometry_msgs
   nav_msgs
@@ -96,18 +98,7 @@ target_include_directories(pointlio_mapping PRIVATE
 )
 
 target_link_libraries(pointlio_mapping
-  rclcpp::rclcpp
-  ${std_msgs_TARGETS}
-  ${sensor_msgs_TARGETS}
-  ${geometry_msgs_TARGETS}
-  ${nav_msgs_TARGETS}
-  tf2::tf2
-  tf2_ros::tf2_ros
-  tf2_eigen::tf2_eigen
-  tf2_geometry_msgs::tf2_geometry_msgs
   ${PCL_LIBRARIES}
-  ${livox_ros_driver2_TARGETS}
-  ${visualization_msgs_TARGETS}
   # ${Python3_LIBRARIES}              # 若启用可视化则取消注释
 )
 
