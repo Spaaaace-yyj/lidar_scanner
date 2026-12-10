@@ -11,16 +11,23 @@
 
 ## 验证记录
 
-| 项目 | 当前记录 |
+| 项目 | 最终结果 |
 | --- | --- |
-| 本地 Qt / VTK C++ 编译 | 已通过：GCC 14、Qt 5.15、VTK 9.3，独立构建；与正式目标不同，用于额外编译检查 |
-| 后台自动测试 | 本地 30 项：29 通过，1 项因执行环境禁止 Unix socket 而跳过；Ubuntu Actions 实际运行通信测试 |
-| Ubuntu 22.04 / Humble 后台测试 | Actions 已通过；最终集成结果以仓库对应提交的 Actions 为准 |
-| 完整工作空间与 GUI | 已通过完整工作空间构建及 Qt/VTK 预览、保存、回放、定位、PCD 流程；最终修订继续复验 |
-| 真实 Point-LIO / MCAP 合成输入测试 | 已提供自动测试脚本与 CI 步骤，已发现并修复创建线程退出导致子进程误停的问题，正在复验 |
-| MID360-Agras 实机扫描、性能、精度 | 待现场执行 H-01–H-12，未在远端环境虚构硬件结果 |
+| 本地 Qt / VTK C++ 编译 | 通过：GCC 14、Qt 5.15、VTK 9.3，独立构建，用于额外编译检查 |
+| 本地后台自动测试 | 30 项中 29 通过，1 项因本地执行环境禁止 Unix socket 跳过；对应通信测试在 Ubuntu CI 实际通过 |
+| Ubuntu 22.04 / Humble 完整构建 | 5 个包全部通过，包含官方 Livox 接口、Agras 驱动、Point-LIO、后台与 Qt 前端 |
+| Ubuntu 后台测试 | 30 项全部通过，无跳过 |
+| Qt / VTK 界面流程 | 通过：实时合成预览、保存、播放 / 暂停、时间定位、PCD 加载和正常退出；Qt 5.15、VTK 9.1，Xvfb + 软件 OpenGL |
+| 真实 Point-LIO / MCAP 合成输入链路 | 通过：官方 CustomMsg / IMU、实际算法初始化、15 帧输出云、16,860 点、15 条位姿、完整地图、原生分片和 MCAP 元数据；项目 completed，无保存错误 |
+| 原生 PCD 阅读验证 | 实际算法的 5,620 点尾片与 11,240 点分片均可预览；已有 322,705 点上游样例亦可读取 |
+| 脚本与文档 | Shell 语法、桌面入口生成、XML 与本地文档链接检查通过 |
+| MID360-Agras 实机扫描、性能、精度 | 待现场执行 H-01–H-12，未把合成输入结果计作硬件测试 |
 
-[Actions 验证记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions) 包含完整构建日志、GUI 截图和合成 ROS 工程产物。交付结束时更新本表为最终结果。
+代码验证基线：[`c0008d6`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/c0008d60929e9c96996a9d52d94a52c8c12244f4)。
+
+[完整通过的 Actions 记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48558982156) 包含构建、30 项测试、GUI 流程及真实 Point-LIO / MCAP 合成输入检查。[原始验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48558982156/artifacts/16413121361) 包含截图、构建日志、合成 ROS 工程。产物由 GitHub 按保留期托管，关键截图已随源码保存到 [docs/images/ui-demo.png](images/ui-demo.png)。
+
+验收后提交仅补充本文、README 截图及来源说明，运行时代码与上述已验证基线一致。合成测试用于确认软件链路，不用于宣称速度、精度或实际雷达兼容性。
 
 ## 已知边界
 

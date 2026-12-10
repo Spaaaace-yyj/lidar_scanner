@@ -9,6 +9,6 @@
 | `src/Point-LIO/include/IKFoM` | 随 Point-LIO 附带 IKFoM | [独立 LICENSE](src/Point-LIO/include/IKFoM/LICENSE)，随附文本为 GNU GPL v2；部分源文件另有作者与许可声明，不能用外层 BSD 覆盖 |
 | `src/livox_ros_driver2` | [Livox-SDK/livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2) | [LICENSE.txt](src/livox_ros_driver2/LICENSE.txt)，含 Livox、RapidJSON、ROS 组件声明 |
 | `src/livox_ros_driver2/Livox-SDK2` | [Livox-SDK/Livox-SDK2](https://github.com/Livox-SDK/Livox-SDK2) 随已有包提供的头文件及 amd64 / arm64 库 | 保留随 Livox 驱动的协议、头文件声明及 SDK 使用条款 |
-| Qt / VTK / ROS 2 / NumPy / PCL / Eigen | 系统依赖，各官方项目 | 各自协议，分发二进制时一并满足其要求 |
+| Qt / VTK / ROS 2 / NumPy / PCL / Eigen / glog | 系统依赖，各官方项目 | 各自协议，分发二进制时一并满足其要求 |
 
-v0.1 新增 `scanner_backend`、`scanner_ui`、scripts、文档与测试。Point-LIO 仅增加可配置保存 / 日志目录、保存服务、原子 PCD 与退出集成。Agras 的原协议解析沿用既有版本，消息类型保持为官方 livox_ros_driver2。源码保留不意味着对所有组合分发方式作法律保证；对外发布产品前应按实际随包组件整理完整许可文本。
+v0.1 新增 `scanner_backend`、`scanner_ui`、scripts、文档与测试。Point-LIO 仅增加可配置保存 / 日志目录、保存服务、原子 PCD 与退出集成。Agras 的原协议解析沿用既有版本，消息类型保持为官方 livox_ros_driver2。再分发时保留随包组件的原始许可文本。
