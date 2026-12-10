@@ -93,6 +93,7 @@ MainWindow::MainWindow(QString socketPath, bool demo, QWidget *parent)
 void MainWindow::buildUi() {
   setStyleSheet(R"(
     QMainWindow, QWidget { background: #0c1422; color: #d9e5f1; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; font-size: 13px; }
+    QLabel, QCheckBox { background: transparent; }
     QFrame#sidebar { background: #111d2e; border-right: 1px solid #243247; }
     QLabel#brand { color: #f5f9ff; font-size: 22px; font-weight: 700; letter-spacing: 2px; }
     QLabel#muted { color: #8194aa; font-size: 11px; }
@@ -107,6 +108,7 @@ void MainWindow::buildUi() {
     QPushButton:disabled { color: #52667b; background: #111d2c; border-color: #223146; }
     QPushButton#primary, QPushButton#newProject { background: #2689d5; color: white; border-color: #2689d5; font-weight: 600; }
     QPushButton#primary:hover, QPushButton#newProject:hover { background: #35a2ec; }
+    QPushButton#primary:disabled, QPushButton#newProject:disabled { color: #52667b; background: #111d2c; border-color: #223146; }
     QPushButton#stopScan { background: #462833; color: #ffb8b8; border-color: #704050; }
     QListWidget { background: transparent; border: none; outline: none; }
     QListWidget::item { border-radius: 7px; padding: 8px; margin: 3px 0; color: #9eb0c4; }
@@ -254,6 +256,7 @@ void MainWindow::updateStatus(const QJsonObject &value) {
   const bool busy=!value["operation"].toString().isEmpty();
   const bool active=!value["active_project"].toString().isEmpty();
   const bool running=value["driver_running"].toBool();
+  if (active) projectInfo_->setText(phaseName(value["state"].toString())+"  ·  "+project_["path"].toString());
   connection_->setText(!available?"后台服务连接中":value["connected"].toBool()?"● 雷达与 IMU 已连接":running?"等待雷达数据":"雷达未启动");
   const QMap<QString,QString> operations{{"driver_start","连接雷达"},{"driver_stop","停止雷达"},
     {"driver_restart","重启雷达"},{"scan_start","准备建图"},{"scan_stop","保存项目"},

@@ -14,10 +14,10 @@
 | 项目 | 当前记录 |
 | --- | --- |
 | 本地 Qt / VTK C++ 编译 | 已通过：GCC 14、Qt 5.15、VTK 9.3，独立构建；与正式目标不同，用于额外编译检查 |
-| 后台自动测试 | 本地 27 项：26 通过，1 项因执行环境禁止 Unix socket 而跳过；Ubuntu Actions 实际运行通信测试 |
+| 后台自动测试 | 本地 30 项：29 通过，1 项因执行环境禁止 Unix socket 而跳过；Ubuntu Actions 实际运行通信测试 |
 | Ubuntu 22.04 / Humble 后台测试 | Actions 已通过；最终集成结果以仓库对应提交的 Actions 为准 |
-| 完整工作空间与 GUI | 验证中；首次构建发现 Point-LIO 的 glog 依赖缺失，已修复安装与链接声明 |
-| 真实 Point-LIO / MCAP 合成输入测试 | 已提供自动测试脚本与 CI 步骤，等待执行结果 |
+| 完整工作空间与 GUI | 已通过完整工作空间构建及 Qt/VTK 预览、保存、回放、定位、PCD 流程；最终修订继续复验 |
+| 真实 Point-LIO / MCAP 合成输入测试 | 已提供自动测试脚本与 CI 步骤，已发现并修复创建线程退出导致子进程误停的问题，正在复验 |
 | MID360-Agras 实机扫描、性能、精度 | 待现场执行 H-01–H-12，未在远端环境虚构硬件结果 |
 
 [Actions 验证记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions) 包含完整构建日志、GUI 截图和合成 ROS 工程产物。交付结束时更新本表为最终结果。

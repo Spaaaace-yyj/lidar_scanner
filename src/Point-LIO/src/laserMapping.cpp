@@ -32,6 +32,7 @@ const float MOV_THRESHOLD = 1.5f;
 string root_dir = ROOT_DIR;
 
 rclcpp::Node::SharedPtr node_ptr;
+std::shared_ptr<tf2_ros::TransformBroadcaster> transform_broadcaster;
 
 inline rclcpp::Time sec2time(double sec) {
     return rclcpp::Time(static_cast<int64_t>(sec * 1e9));
@@ -329,8 +330,7 @@ void publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPt
 
     pubOdomAftMapped->publish(odomAftMapped);
 
-    static std::shared_ptr<tf2_ros::TransformBroadcaster> br;
-    if (!br) br = std::make_shared<tf2_ros::TransformBroadcaster>(node_ptr);
+    if (!transform_broadcaster) transform_broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(node_ptr);
 
     geometry_msgs::msg::TransformStamped transform;
     transform.header.stamp = odomAftMapped.header.stamp;
@@ -340,7 +340,7 @@ void publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPt
     transform.transform.translation.y = odomAftMapped.pose.pose.position.y;
     transform.transform.translation.z = odomAftMapped.pose.pose.position.z;
     transform.transform.rotation = odomAftMapped.pose.pose.orientation;
-    br->sendTransform(transform);
+    transform_broadcaster->sendTransform(transform);
 }
 
 void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath)
@@ -1112,6 +1112,19 @@ while (rclcpp::ok() && !flg_exit)
         save_pending_map("scans.pcd", message);
     }
     if (fp) fclose(fp);
+    // Destroy DDS entities while the context is alive, including the TF
+    // broadcaster which previously survived until static destruction.
+    save_map_service.reset();
+    sub_pcl_custom.reset();
+    sub_pcl_standard.reset();
+    sub_imu.reset();
+    pubLaserCloudFullRes.reset();
+    pubLaserCloudFullRes_body.reset();
+    pubLaserCloudMap.reset();
+    pubOdomAftMapped.reset();
+    pubPath.reset();
+    transform_broadcaster.reset();
+    node_ptr.reset();
     rclcpp::shutdown();
     return 0;
 }

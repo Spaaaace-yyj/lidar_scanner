@@ -109,7 +109,7 @@ def verify_pipeline(root):
         wait_for(lambda: not manager.operation and manager.connected(), 20)
         manager.dispatch('scan.start')
         wait_for(lambda: not manager.operation and manager.state == 'scanning', 65)
-        wait_for(lambda: manager.capture.frame_count >= 15, 20)
+        wait_for(lambda: manager.capture is not None and manager.capture.frame_count >= 15, 20)
         manager.dispatch('scan.stop')
         wait_for(lambda: not manager.operation and not manager.active_id, 65)
         item = manager.project_info(project['id'])

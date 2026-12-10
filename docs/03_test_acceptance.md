@@ -15,7 +15,7 @@
 | FR-09 / 11 | 断联保存、队列满报错、清单写入失败仍关闭归档、初始化中退出 | 拔网线、低空间、关机与应用崩溃恢复 |
 | FR-12 / NFR | 演示标识、IPC 协议与单实例、项目目录锁 | 日志可定位设备或算法错误 |
 
-测试代码：`src/scanner_backend/test/test_core.py`。命令 `./scripts/test_backend.sh`。CI 的 Qt smoke 流程自动创建演示项目、连接合成源、建图并检测三维点数、正常保存、播放暂停、时间定位、打开已保存 PCD、关闭后台。截图作为 Actions artifact 保存。测试不要求人工点击验收弹窗。
+测试代码：`src/scanner_backend/test/test_core.py`。命令 `./scripts/test_backend.sh`。CI 的 Qt smoke 流程自动创建演示项目、连接合成源、建图并检测三维点数、正常保存、播放暂停、时间定位、打开已保存 PCD、关闭后台。截图作为 Actions artifact 保存。测试不要求人工点击验收弹窗。另用 `scripts/test_ros_pipeline.py` 发布明确标记的合成原始 CustomMsg / IMU，实际运行 Point-LIO、MCAP recorder 和保存服务，检查官方类型、非空地图、原生 PCD、位姿及正常退出。创建线程退出不误停子进程、后台进程死亡后子进程优雅保存均有独立回归测试。
 
 ## 现场验收步骤（待甲方设备执行）
 

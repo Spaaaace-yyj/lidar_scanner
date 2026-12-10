@@ -272,6 +272,20 @@ class ManagerTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.manager.dispatch('settings.update',{'cloud_topic':'/other'})
         self.assertEqual(self.manager.config['cloud_topic'],'/cloud_registered')
 
+    def test_writer_fault_at_initialization_boundary_is_not_lost(self):
+        original=self.manager.store.save
+        def save(identity,**changes):
+            result=original(identity,**changes)
+            if changes.get('status')=='recording':
+                self.manager.fault('模拟写盘队列错误')
+            return result
+        self.manager.store.save=save
+        project=self.start()
+        self.manager.tick()
+        wait_until(lambda:not self.manager.operation and not self.manager.active_id)
+        self.assertEqual(self.manager.store.load(project['id'])['status'],'interrupted')
+        self.assertIn('写盘队列',self.manager.error)
+
 
 class ReplayTests(unittest.TestCase):
     def test_seek_rebuild_and_pause_without_ros(self):
@@ -301,6 +315,40 @@ class ReplayTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
+    def test_launching_thread_exit_does_not_stop_the_owned_process(self):
+        with tempfile.TemporaryDirectory() as root:
+            release=threading.Event();ready=threading.Event();result=[]
+            def launch():
+                result.append(ManagedProcess('worker',[sys.executable,'-c',
+                    "import time; print('READY',flush=True); time.sleep(60)"],
+                    Path(root)/'worker.log',lambda _s,line:ready.set() if line=='READY' else None).start())
+                release.wait(5)
+            worker=threading.Thread(target=launch);worker.start()
+            try:
+                self.assertTrue(ready.wait(3))
+                release.set();worker.join(2)
+                time.sleep(.3)
+                self.assertTrue(result[0].alive(),'mapper must survive its initialization task thread')
+            finally:
+                release.set();worker.join(2)
+                if result:result[0].stop(interrupt_timeout=2)
+
+    def test_backend_death_interrupts_and_saves_owned_child(self):
+        with tempfile.TemporaryDirectory() as root:
+            marker=Path(root)/'saved';log=Path(root)/'child.log'
+            child="import signal,time,pathlib; signal.signal(signal.SIGINT,lambda *a:(pathlib.Path(%r).write_text('saved'),exit(0))); print('READY',flush=True); time.sleep(60)" % str(marker)
+            parent_code=("from scanner_backend.processes import ManagedProcess; import time; "
+                "p=ManagedProcess('orphan',%r,%r).start(); time.sleep(60)" %
+                ([sys.executable,'-c',child],str(log)))
+            parent=subprocess.Popen([sys.executable,'-c',parent_code])
+            try:
+                wait_until(lambda:log.exists() and 'READY' in log.read_text())
+                parent.terminate();parent.wait(3)
+                wait_until(marker.exists)
+                self.assertEqual(marker.read_text(),'saved')
+            finally:
+                if parent.poll() is None:parent.terminate();parent.wait(3)
+
     def test_graceful_stop_only_targets_owned_process_group(self):
         with tempfile.TemporaryDirectory() as root:
             marker=Path(root)/'stopped'

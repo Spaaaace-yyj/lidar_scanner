@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `src/mid360_agras_driver` | [xiaobai0818/mid360-agras-ros](https://gitee.com/xiaobai0818/mid360-agras-ros)；[Spaaaace-yyj ROS 2 适配](https://github.com/Spaaaace-yyj/Mid360-Agras-ros2-driver) | 当前 package.xml 声明 MIT；维护者 xiaobai，邮箱 3164168130@qq.com；副本未附独立 LICENSE 原文，保留声明与出处，不补造原作者许可 |
 | `src/Point-LIO` | [hku-mars/Point-LIO](https://github.com/hku-mars/Point-LIO)，本仓库已有 ROS 2 移植 | [现有 LICENSE](src/Point-LIO/LICENSE)，含 Ji Zhang / SWRI 等原始版权与三条款条件；具体文件声明仍适用 |
-| `src/Point-LIO/include/IKFoM` | 随 Point-LIO 附带 IKFoM | [独立 LICENSE](src/Point-LIO/include/IKFoM/LICENSE)；部分源文件另有作者与许可声明，不能用外层 BSD 覆盖 |
+| `src/Point-LIO/include/IKFoM` | 随 Point-LIO 附带 IKFoM | [独立 LICENSE](src/Point-LIO/include/IKFoM/LICENSE)，随附文本为 GNU GPL v2；部分源文件另有作者与许可声明，不能用外层 BSD 覆盖 |
 | `src/livox_ros_driver2` | [Livox-SDK/livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2) | [LICENSE.txt](src/livox_ros_driver2/LICENSE.txt)，含 Livox、RapidJSON、ROS 组件声明 |
 | `src/livox_ros_driver2/Livox-SDK2` | [Livox-SDK/Livox-SDK2](https://github.com/Livox-SDK/Livox-SDK2) 随已有包提供的头文件及 amd64 / arm64 库 | 保留随 Livox 驱动的协议、头文件声明及 SDK 使用条款 |
 | Qt / VTK / ROS 2 / NumPy / PCL / Eigen | 系统依赖，各官方项目 | 各自协议，分发二进制时一并满足其要求 |

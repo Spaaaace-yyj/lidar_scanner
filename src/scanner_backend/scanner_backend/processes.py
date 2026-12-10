@@ -24,7 +24,7 @@ class ManagedProcess:
         log = self.logfile.open('a', encoding='utf-8')
         try:
             self.process = subprocess.Popen(
-                [sys.executable, '-m', 'scanner_backend.child', '--'] + self.argv,
+                [sys.executable, '-m', 'scanner_backend.child', '--parent-pid', str(os.getpid()), '--'] + self.argv,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
                 env=self.environment, cwd=self.cwd, start_new_session=True, bufsize=1,
@@ -48,6 +48,10 @@ class ManagedProcess:
 
     def alive(self):
         return self.process is not None and self.process.poll() is None
+
+    @property
+    def exit_code(self):
+        return self.process.poll() if self.process else None
 
     def stop(self, interrupt_timeout=20.0, terminate_timeout=3.0):
         self.requested_stop = True

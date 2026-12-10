@@ -334,6 +334,7 @@ class ScannerManager:
         path = self.store.path(self.active_id)
         try:
             self.store.save(self.active_id, status='starting', started_at=utc_now())
+            atomic_json(path / 'config/scanner.json', self.config)
             self.capture = CaptureSink(path, int(self.config['capture_queue_bytes']), self.fault)
             if self.demo:
                 (path / 'raw_demo.txt').write_text('DEMO: synthetic data, not a ROS bag.\n', encoding='utf-8')
@@ -389,6 +390,7 @@ class ScannerManager:
                     raise TimeoutError('Point-LIO 初始化超时，已保存原始数据；检查配置并新建项目重试')
             self.state = 'scanning'
             self.store.save(self.active_id, status='recording')
+            self.emit('project', self.project_info(self.active_id))
             self.log('application', '建图已开始')
         except Exception as error:
             self._finalize_scan(str(error))
@@ -418,6 +420,8 @@ class ScannerManager:
                     process.stop()
                     if process.forced:
                         errors.append(process.name + ' 未正常退出，原始录包可能需要 reindex')
+                    elif getattr(process, 'exit_code', None) not in (None, 0, 130):
+                        errors.append(process.name + ' 异常退出，退出码 ' + str(process.exit_code))
                 except Exception as error:
                     errors.append(str(error))
         self.mapper = self.recorder = None
@@ -470,7 +474,7 @@ class ScannerManager:
             self.abort.set()
             if self.operation:
                 return
-        self._submit('fault_save', lambda: self._finalize_scan(str(message)))
+            self._submit('fault_save', lambda: self._finalize_scan(str(message)))
 
     def sensor(self, kind):
         now = time.monotonic()
@@ -568,6 +572,10 @@ class ScannerManager:
 
     def tick(self):
         now = time.monotonic()
+        # A writer fault can arrive just as initialization finishes. A busy
+        # task records it; the next tick must still perform the final save.
+        if self.active_id and self.pending_fault and not self.operation:
+            self.fault(self.pending_fault)
         elapsed, lidar, imu = self.rate_reference
         if now - elapsed >= 1:
             self.rates = {'lidar_hz': (self.lidar_count - lidar) / (now - elapsed),
