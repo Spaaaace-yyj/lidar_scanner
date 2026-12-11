@@ -1,6 +1,6 @@
 # LSAO/1 USB 协议
 
-电脑为 USB host，手机为 AOA accessory。仅占用 Google VID `18d1`、PID `2d00/2d01` 的 interface 0，不占用 ADB interface。切换前默认仅探测 Xiaomi VID `2717`；其他 VID 必须显式配置。
+电脑为 USB host，手机为 AOA accessory。仅占用 Google VID `18d1`、PID `2d00/2d01` 的 interface 0，不占用 ADB interface。切换前默认探测 Xiaomi VID `2717` 及小米14实机出现的 `18d1:4e11`，不会探测全部Google设备；其他VID必须显式配置并补充udev权限。
 
 AOA request 51 查询版本、52 写入六个字符串、53 切换；手机重新枚举后电脑 claim bulk IN/OUT。manufacturer=`Spaaaace`、model=`LidarScanner`、version=`1.0`；Android accessory_filter 不绑定 version，以免小版本升级失配。参考 [AOA 官方协议](https://source.android.com/docs/core/interaction/accessories/aoa) 和 [Android USB accessory](https://developer.android.com/develop/connectivity/usb/accessory)。
 
