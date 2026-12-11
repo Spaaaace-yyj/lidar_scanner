@@ -12,6 +12,9 @@ from .control_mode import ModeLease
 
 
 async def serve(args):
+    if args.aoa:
+        from .aoa import check_usb_dependencies
+        check_usb_dependencies()
     config_path = Path(args.config).expanduser() if args.config else Path.home() / '.config/lidar_scanner/settings.json'
     config = load_config(config_path, args.project_root)
     socket_path = args.socket or default_socket(args.demo)

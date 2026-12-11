@@ -51,6 +51,11 @@ jobs:
         run: |
           source install/setup.bash
           python3 -m unittest discover -s src/scanner_backend/test -v
+      - name: ROS observer external context and Ctrl+C shutdown
+        shell: bash
+        run: |
+          source install/setup.bash
+          ROS_DOMAIN_ID=78 python3 scripts/test_ros_shutdown.py
       - name: Qt and VTK end-to-end smoke test
         shell: bash
         run: |

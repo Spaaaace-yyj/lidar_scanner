@@ -1,5 +1,6 @@
 """AOA host + shared scanner RPC session. USB disconnect never stops mapping."""
 from collections import OrderedDict
+import importlib
 import json
 import secrets
 import sys
@@ -18,6 +19,19 @@ METHODS = {
     'replay.open', 'replay.play', 'replay.pause', 'replay.seek', 'replay.speed', 'replay.close',
     'pcd.open', 'files.list', 'shutdown', 'demo.disconnect',
 }
+
+
+def check_usb_dependencies():
+    """Validate the phone transport before opening projects or starting ROS."""
+    install = 'sudo apt install -y python3-usb libusb-1.0-0'
+    try:
+        importlib.import_module('usb.core')
+        backend = importlib.import_module('usb.backend.libusb1')
+    except ImportError as error:
+        raise RuntimeError('手机模式缺少系统 Python USB 依赖（' + sys.executable + '）：' +
+                           str(error) + '。请执行：' + install) from error
+    if backend.get_backend() is None:
+        raise RuntimeError('手机模式无法加载 libusb-1.0 后端。请执行：' + install)
 
 
 class MobileSession:

@@ -72,8 +72,17 @@ class RosBridge:
             self.node.create_subscription(Odometry, manager.config['odom_topic'],
                                           self._odom, QoSProfile(depth=400)),
         ]
-        self.thread = threading.Thread(target=self.executor.spin, name='ros-observer', daemon=True)
+        self.thread = threading.Thread(target=self._spin, name='ros-observer', daemon=True)
         self.thread.start()
+
+    def _spin(self):
+        from rclpy.executors import ExternalShutdownException, ShutdownException
+        try:
+            self.executor.spin()
+        except (ExternalShutdownException, ShutdownException):
+            # SIGINT may shut down the ROS context before app cleanup reaches
+            # executor.shutdown(). Both are normal termination of this worker.
+            pass
 
     @staticmethod
     def _stamp(header):

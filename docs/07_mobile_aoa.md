@@ -41,6 +41,22 @@ Qt模式保持既有IPC JSON/Base64路径。所有map.pcd/capture/raw/trajectory
 
 详细协议见 [USB_PROTOCOL.md](USB_PROTOCOL.md)，交互与硬件验收见手机仓库 docs/UX.md 与 docs/ACCEPTANCE.md。
 
+## 缺少 USB 依赖时
+
+从原来的 Qt 版本升级后，Git 更新不会自动安装新增的系统包。手机后台固定使用 `/usr/bin/python3`，请安装 Ubuntu 的 PyUSB 与 libusb：
+
+```bash
+sudo apt update
+sudo apt install -y python3-usb libusb-1.0-0
+/usr/bin/python3 -c "import usb.core; from usb.backend import libusb1; print(usb.core.__file__); assert libusb1.get_backend() is not None; print('USB runtime OK')"
+```
+
+`No module named 'usb'` 表示系统 Python 模块缺失；它与 USB 设备权限是不同阶段的问题。`id -nG` 已包含 `plugdev` 时，当前终端的组权限已经生效。安装后从当前终端重新运行 `./scripts/start_mobile_service.sh`。
+
+手机模式会在创建项目管理器和 ROS 观察线程之前检查 PyUSB 与 libusb。缺依赖时直接退出并给出安装命令，避免只显示通用的 udev/数据线错误而保持后台运行。Qt 模式不进行此项检查。
+
+如果更新了 Python 后台源码，先关闭服务，执行 `git pull` 和 `./build.sh` 更新安装目录，再重新启动。Ctrl+C 期间 ROS 上下文关闭引起的 `ExternalShutdownException` 会由观察线程正常处理；其他执行异常仍会报告。
+
 ## 无雷达调试
 
 ```bash
