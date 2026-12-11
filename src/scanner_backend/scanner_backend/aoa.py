@@ -2,6 +2,7 @@
 from collections import OrderedDict
 import json
 import secrets
+import sys
 import threading
 import time
 
@@ -264,6 +265,7 @@ class AoaServer:
                 message = str(error)
                 self.state = {'state': 'error', 'connected': False, 'message': message}
                 if message != previous_error:
+                    print('[USB AOA] ' + message + '；请检查 udev 权限、数据线和手机授权。', file=sys.stderr, flush=True)
                     self.loop.call_soon_threadsafe(self.manager.log, 'USB AOA', message + '；请检查 udev 权限、数据线和手机授权。')
                     previous_error = message
                 self.stopped.wait(1)
@@ -299,6 +301,7 @@ class AoaServer:
                 else:
                     self.stopped.wait(0.01)
         except Exception as error:
+            print('[USB AOA] USB 写入中断：' + str(error), file=sys.stderr, flush=True)
             self.loop.call_soon_threadsafe(self.manager.log, 'USB AOA', 'USB 写入中断：' + str(error))
             session.close()
 
