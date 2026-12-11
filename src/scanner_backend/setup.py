@@ -1,7 +1,7 @@
 from setuptools import setup
 
 setup(
-    name='scanner_backend', version='0.1.0', packages=['scanner_backend'],
+    name='scanner_backend', version='0.2.0', packages=['scanner_backend'],
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/scanner_backend']),
         ('share/scanner_backend', ['package.xml']),

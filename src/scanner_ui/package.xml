@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>scanner_ui</name>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <description>Chinese Qt/VTK desktop front end for the handheld LiDAR scanner.</description>
   <maintainer email="yyj051101@outlook.com">Spaaaace</maintainer>
   <license>BSD-3-Clause</license>

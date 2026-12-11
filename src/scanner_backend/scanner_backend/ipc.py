@@ -20,6 +20,7 @@ class IpcServer:
         self.server = None
         self.clients = {}
         self.lockfile = None
+        self.listeners = []
 
     @staticmethod
     def acquire_lock(path):
@@ -52,6 +53,8 @@ class IpcServer:
             self.loop.call_soon_threadsafe(self._broadcast, {'event': event, 'data': data})
 
     def _broadcast(self, message):
+        for listener in self.listeners:
+            listener(message['event'], message['data'])
         for writer, queue in list(self.clients.items()):
             try:
                 queue.put_nowait(message)
@@ -88,6 +91,8 @@ class IpcServer:
                     method, params = request.get('method'), request.get('params', {})
                     if not isinstance(method, str) or len(method) > 64 or not isinstance(params, dict):
                         raise ValueError('请求格式无效')
+                    if self.manager.control_mode == 'mobile' and method != 'status':
+                        raise ValueError('当前是手机控制模式，请先停止手机服务再启动 Qt 模式')
                     result = self.manager.dispatch(method, params)
                     response = {'id': identity, 'ok': True, 'result': result}
                 except Exception as error:

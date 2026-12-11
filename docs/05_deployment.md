@@ -94,3 +94,8 @@ export PYTHONPATH="$PWD/src/scanner_backend${PYTHONPATH:+:$PYTHONPATH}"
 驱动日志在 `~/.local/share/lidar_scanner/logs/radar.log`，项目 mapper / recorder 日志在项目 logs。原始 bag 无 metadata.yaml 表示未正常关闭；保留原件，在副本上用 ROS 2 bag 工具恢复 / reindex 并验证可读性。软件不声称自动修复所有 MCAP / SQLite 数据库损坏。
 
 软件的自动恢复以已落盘的完整 XYZI 点记录为边界；崩溃最后的未刷盘队列、系统缓存及损坏存储无法承诺恢复。没有静默丢弃归档队列的策略，队列满会明确中断本次项目。
+
+
+## v0.2 手机控制扩展
+
+新增USB AOA手机模式，原Qt功能保留，两个实时模式互斥。手机掉线继续采集；雷达掉线终结项目的规则不变。需求、架构、部署和增量验收统一见 [手机控制扩展](07_mobile_aoa.md) 与 [USB协议](USB_PROTOCOL.md)。

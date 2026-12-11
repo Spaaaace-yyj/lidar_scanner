@@ -6,7 +6,21 @@ Ubuntu 22.04 / ROS 2 Humble 上的手持激光建图工作台。使用 DJI 农�
 
 ![Qt / VTK 合成演示实际运行截图](docs/images/ui-demo.png)
 
-> 当前为 v0.1 工程首版。自动测试、完整工作空间构建和 GUI 演示流程的结果见 [交付记录](docs/06_delivery_report.md)。真实 Agras 雷达的时间同步、IMU 单位、外参、长时间扫描和建图精度仍需按 [验收清单](docs/03_test_acceptance.md) 在设备上确认。
+> 当前包含 v0.2 手机扩展，原Qt功能保留。自动测试、完整工作空间构建和 GUI 演示流程的结果见 [交付记录](docs/06_delivery_report.md)。真实 Agras 雷达的时间同步、IMU 单位、外参、长时间扫描和建图精度仍需按 [验收清单](docs/03_test_acceptance.md) 在设备上确认。
+
+## USB 手机终端（v0.2）
+
+新增小米14 / HyperOS3.0.307.0 横屏手机控制端：[lidar_scanner_mobile](https://github.com/Spaaaace-yyj/lidar_scanner_mobile)。USB直接AOA，支持建图、雷达控制、项目管理、点云/PCD查看和回放。手机拔线后电脑继续扫描，重连恢复状态。
+
+```bash
+./scripts/install_dependencies.sh
+./build.sh
+./scripts/install_aoa_rules.sh
+# 首次加组后注销重新登录，再接手机
+./scripts/start_mobile_service.sh
+```
+
+**Qt与手机模式互斥**：Qt继续使用 `./scripts/start_scanner.sh`；手机模式使用独立入口 `./scripts/start_mobile_service.sh`。切换前关闭当前服务并等待保存完成。详细部署、断线语义与验收见 [手机AOA说明](docs/07_mobile_aoa.md)，APK编译见手机仓库README。当前自动测试不替代真实手机/雷达硬件验收。
 
 ## 第一版功能
 

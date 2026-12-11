@@ -11,13 +11,14 @@
 #include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QJsonDocument>
 #include <QVTKOpenGLNativeWidget.h>
 #include <unistd.h>
 
 int main(int argc,char **argv) {
   QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
   QApplication application(argc,argv);
-  application.setApplicationName("Lidar Scanner"); application.setApplicationVersion("0.1.0");
+  application.setApplicationName("Lidar Scanner"); application.setApplicationVersion("0.2.0");
   application.setOrganizationName("LidarScanner");
   QCommandLineParser parser; parser.setApplicationDescription("手持激光扫描与项目管理工作台"); parser.addHelpOption(); parser.addVersionOption();
   parser.addOption({"demo","使用明确标识的合成数据演示模式"});
@@ -41,6 +42,13 @@ int main(int argc,char **argv) {
     QLocalSocket probe;
     probe.connectToServer(socket);
     const bool existing=probe.waitForConnected(200);
+    if (existing && (probe.bytesAvailable()>0 || probe.waitForReadyRead(1500))) {
+      const auto message=QJsonDocument::fromJson(probe.readLine()).object();
+      if (message["data"].toObject()["control_mode"].toString()=="mobile") {
+        QMessageBox::warning(nullptr,"模式占用","手机控制模式正在运行。请先在手机菜单关闭后台服务，或在电脑服务终端按 Ctrl+C，再启动 Qt 模式。");
+        return 2;
+      }
+    }
     probe.abort();
     QStringList arguments{"-m","scanner_backend.app","--socket",socket};
     if (demo) arguments<<"--demo";

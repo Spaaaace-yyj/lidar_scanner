@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>scanner_backend</name>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <description>Project, process, capture and playback services for Lidar Scanner.</description>
   <maintainer email="yyj051101@outlook.com">Spaaaace</maintainer>
   <license>BSD-3-Clause</license>
@@ -17,5 +17,6 @@
   <exec_depend>rosbag2</exec_depend>
   <exec_depend>rosbag2_storage_mcap</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-usb</exec_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

@@ -32,6 +32,10 @@ class ScannerManager:
             raise
         self.config_path = config_path
         self.emit = emit or (lambda event, value: None)
+        self.control_mode = 'qt'
+        self.binary_emit = None
+        self.mobile_status = lambda: {'state': 'disabled', 'connected': False}
+        self.last_view_binary = b''
         self.demo = demo
         self.process_factory = process_factory
         self.lock = threading.RLock()
@@ -95,6 +99,7 @@ class ScannerManager:
             capture = self.capture
             return {
                 'state': self.state, 'operation': self.operation, 'error': self.error,
+                'control_mode': self.control_mode, 'mobile': self.mobile_status(),
                 'demo': self.demo, 'ros_available': self.demo or (self.bridge is not None),
                 'ros_error': self.ros_error, 'driver_running': self.driver_alive(),
                 'connected': self.connected(), 'selected_project': self.selected_id,
@@ -149,6 +154,8 @@ class ScannerManager:
             return self.store.list()
         if method == 'project.info':
             return self.project_info(params['id'])
+        if method == 'files.list':
+            return self._list_files(params.get('path'))
         if method == 'settings.update':
             self._require_idle()
             if self.driver_alive() or self.player:
@@ -212,7 +219,8 @@ class ScannerManager:
             return {'trash_path': result}
         if method == 'project.export':
             self._require_idle()
-            return self._submit('export', lambda: self._export(params['id'], params['destination']))
+            destination = params.get('destination') or str(Path.home() / 'LidarScannerExports')
+            return self._submit('export', lambda: self._export(params['id'], destination))
         if method == 'driver.start':
             return self._submit('driver_start', self._start_driver)
         if method == 'driver.stop':
@@ -517,6 +525,7 @@ class ScannerManager:
 
     def _reset_view(self):
         self.preview.clear()
+        self.last_view_binary = b''
         self.pose = None
         self.pose_changed = False
         self.trajectory.clear()
@@ -524,8 +533,34 @@ class ScannerManager:
 
     def _cloud_event(self, binary=None):
         binary = self.preview.snapshot() if binary is None else binary
-        self.emit('cloud', {'count': len(binary) // 16, 'xyzi': base64.b64encode(binary).decode('ascii'),
-                            'frame_id': self.config['map_frame']})
+        self.last_view_binary = binary
+        if self.control_mode == 'mobile' and self.binary_emit:
+            self.binary_emit(binary, self.config['map_frame'])
+        else:
+            self.emit('cloud', {'count': len(binary) // 16, 'xyzi': base64.b64encode(binary).decode('ascii'),
+                                'frame_id': self.config['map_frame']})
+
+    def view_snapshot(self):
+        if self.active_id or self.player:
+            return self.preview.snapshot()
+        return self.last_view_binary
+
+    def _list_files(self, filename=None):
+        path = Path(filename or self.store.root).expanduser().resolve()
+        roots = [Path.home().resolve(), self.store.root]
+        def permitted(value):
+            return any(value == root or root in value.parents for root in roots)
+        if not permitted(path) or not path.is_dir():
+            raise ValueError('请选择用户主目录或项目目录中的文件夹')
+        items = []
+        for item in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if item.name.startswith('.') or not permitted(item.resolve()): continue
+            if item.is_dir() or (item.is_file() and item.suffix.lower() == '.pcd'):
+                items.append({'name': item.name, 'path': str(item.resolve()),
+                              'directory': item.is_dir()})
+            if len(items) >= 300: break
+        return {'path': str(path), 'parent': str(path.parent) if permitted(path.parent) else None,
+                'entries': items, 'limit': 300}
 
     def _open_pcd(self, filename):
         path = Path(filename).expanduser().resolve()

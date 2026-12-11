@@ -70,9 +70,15 @@ MainWindow::MainWindow(QString socketPath, bool demo, QWidget *parent)
   connect(client_, &ScannerClient::eventReceived, this, &MainWindow::handleEvent);
   connect(client_, &ScannerClient::requestFailed, this, &MainWindow::showError);
   connect(client_, &ScannerClient::connectedToBackend, this, [this] {
-    refreshProjects();
-    client_->call("settings.get", {}, [this](const auto &value) { settings_ = value.toObject(); });
     client_->call("status", {}, [this](const auto &value) {
+      if (value.toObject()["control_mode"].toString()=="mobile") {
+        closing_=true;
+        QMessageBox::warning(this,"模式占用","当前是手机控制模式。请先停止手机控制服务，再使用 Qt 模式。");
+        qApp->quit();
+        return;
+      }
+      refreshProjects();
+      client_->call("settings.get", {}, [this](const auto &item) { settings_ = item.toObject(); });
       updateStatus(value.toObject());
       const auto id = status_["selected_project"].toString();
       if (!id.isEmpty()) client_->call("project.info", {{"id", id}}, [this](const auto &item) { updateProject(item.toObject()); });
