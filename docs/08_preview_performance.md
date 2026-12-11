@@ -33,3 +33,9 @@ PYTHONPATH=src/scanner_backend /usr/bin/python3 scripts/benchmark_preview.py --f
 5. 若仍延迟，保留手机截图/日志和电脑输出，结合MCAP话题频率比较；禁止根据手机观察值直接调整雷达IMU或Point-LIO算法参数。
 
 预览允许抽样和丢弃过时显示帧；完整数据仍走原归档队列。存储写盘队列满时仍按原规则结束并保存项目，不会为保住预览而静默丢弃归档。实际小米14长时间USB性能仍需现场复测。
+
+## 本次交付验证
+
+电脑运行时代码基线：[`47cca7a`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/47cca7aa4c450db0cd8c9a652b3f37af40090c26)。[完整CI](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48803627915)通过65项后台测试、7项构建环境测试、200帧满缓存基准、全部5个Humble包构建、ROS关闭、Qt/VTK操作及真实Point-LIO/MCAP合成输入链路。CI快照耗时P50约1.80ms、P95约1.85ms。
+
+配套手机运行时代码基线：[`8abec57`](https://github.com/Spaaaace-yyj/lidar_scanner_mobile/commit/8abec5792e49f4bacfe5449a408ee8ae7a77ecad)。[AndroidCI](https://github.com/Spaaaace-yyj/lidar_scanner_mobile/actions/runs/48803708145)通过Flutter静态检查、7项Flutter测试、7项原生JVM测试、debug/release ARM64 APK和Android35模拟器三维/界面验收。两端后续文档提交不改变本次已验证运行时代码。
