@@ -36,6 +36,7 @@ class ScannerManager:
         self.binary_emit = None
         self.mobile_status = lambda: {'state': 'disabled', 'connected': False}
         self.last_view_binary = b''
+        self.pcd_path = ''
         self.demo = demo
         self.process_factory = process_factory
         self.lock = threading.RLock()
@@ -99,7 +100,7 @@ class ScannerManager:
             capture = self.capture
             return {
                 'state': self.state, 'operation': self.operation, 'error': self.error,
-                'control_mode': self.control_mode, 'mobile': self.mobile_status(),
+                'control_mode': self.control_mode, 'mobile': self.mobile_status(), 'pcd_path': self.pcd_path,
                 'demo': self.demo, 'ros_available': self.demo or (self.bridge is not None),
                 'ros_error': self.ros_error, 'driver_running': self.driver_alive(),
                 'connected': self.connected(), 'selected_project': self.selected_id,
@@ -526,6 +527,7 @@ class ScannerManager:
     def _reset_view(self):
         self.preview.clear()
         self.last_view_binary = b''
+        self.pcd_path = ''
         self.pose = None
         self.pose_changed = False
         self.trajectory.clear()
@@ -569,6 +571,7 @@ class ScannerManager:
         binary, count = read_pcd(path, int(self.config['preview_max_points']))
         self._reset_view()
         self.state = 'viewing'
+        self.pcd_path = str(path)
         self._cloud_event(binary)
         self.emit('pcd.loaded', {'path': str(path), 'total_points': count, 'preview_points': len(binary) // 16})
 

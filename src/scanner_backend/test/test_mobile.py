@@ -13,7 +13,7 @@ from scanner_backend.control_mode import ModeLease
 from scanner_backend.demo import DemoBridge
 from scanner_backend.manager import ScannerManager
 from scanner_backend.pcd import read_pcd
-from test_core import wait_until
+from test_core import wait_until, fixture_pcd
 
 class WireTests(unittest.TestCase):
     def test_fragmented_coalesced_and_resynchronization(self):
@@ -78,7 +78,7 @@ class SessionTests(unittest.TestCase):
         self.send('scan.stop',identity=10); wait_until(lambda:not self.manager.operation and not self.manager.active_id)
         self.assertEqual(self.manager.store.load(p['id'])['status'],'completed'); self.assertGreater(read_pcd(self.manager.store.path(p['id'])/'map.pcd')[1],before)
     def test_pcd_view_is_restored_on_reconnect(self):
-        binary=struct.pack('<4f',1,2,3,4); self.manager._cloud_event(binary); self.open(); self.assertEqual(self.session.outbox.take_cloud()[0],binary)
+        binary=struct.pack('<4f',1,2,3,4); path=Path(self.temp.name)/'loaded.pcd'; path.write_bytes(fixture_pcd([[1,2,3,4]])); self.manager._open_pcd(path); self.open(); self.assertEqual(self.session.outbox.take_cloud()[0],binary); self.assertEqual(self.manager.status()['pcd_path'],str(path))
     def test_file_listing_does_not_follow_outside_symlink(self):
         (Path(self.temp.name)/'outside').symlink_to('/etc',target_is_directory=True); (Path(self.temp.name)/'test.pcd').touch()
         listing=self.manager.dispatch('files.list',{'path':self.temp.name}); names=[v['name'] for v in listing['entries']]
