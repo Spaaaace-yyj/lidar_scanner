@@ -10,6 +10,8 @@ Ubuntu 22.04 / ROS 2 Humble 上的手持激光建图工作台。使用 DJI 农�
 
 ## USB 手机终端（v0.2）
 
+长时间扫描后手机点云/路径延迟的修复、性能指标和复测方法见 [预览性能说明](docs/08_preview_performance.md)。本次升级需要同时更新电脑后台和手机APK。
+
 新增小米14 / HyperOS3.0.307.0 横屏手机控制端：[lidar_scanner_mobile](https://github.com/Spaaaace-yyj/lidar_scanner_mobile)。USB直接AOA，支持建图、雷达控制、项目管理、点云/PCD查看和回放。手机拔线后电脑继续扫描，重连恢复状态。
 
 ```bash

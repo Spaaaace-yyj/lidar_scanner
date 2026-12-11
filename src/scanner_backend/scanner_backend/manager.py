@@ -14,6 +14,7 @@ import time
 from .config import validate
 from .pcd import VoxelPreview, read_pcd
 from .processes import ManagedProcess, process_failure
+from .preview_worker import PreviewWorker
 from .replay import ReplayPlayer
 from .storage import CaptureSink, ProjectStore, atomic_json, utc_now
 
@@ -46,6 +47,7 @@ class ScannerManager:
         self.selected_id = self.active_id = None
         self.capture = self.driver = self.mapper = self.recorder = self.player = None
         self.preview = self._new_preview()
+        self.live_preview = PreviewWorker()
         self.bridge = None
         self.ros_error = ''
         self.abort = threading.Event()
@@ -106,6 +108,7 @@ class ScannerManager:
                 'connected': self.connected(), 'selected_project': self.selected_id,
                 'active_project': self.active_id, 'project_root': str(self.store.root),
                 'rates': dict(self.rates), 'pose': self.pose,
+                'preview': self.live_preview.status(),
                 'point_count': capture.point_count if capture else 0,
                 'frame_count': capture.frame_count if capture else 0,
                 'duration': (time.monotonic_ns() - capture.started_ns) / 1e9 if capture else 0.0,
@@ -502,7 +505,7 @@ class ScannerManager:
         capture = self.capture
         if capture:
             capture.cloud(binary, stamp_ns)
-        self.preview.add(binary)
+        self.live_preview.submit(self.preview, binary)
 
     def odometry(self, pose, stamp_ns, frame):
         if not self.active_id or self.state not in {'initializing', 'scanning', 'finalizing'}:
@@ -534,7 +537,10 @@ class ScannerManager:
         self.emit('view.reset', {})
 
     def _cloud_event(self, binary=None):
-        binary = self.preview.snapshot() if binary is None else binary
+        if binary is None:
+            binary = self.live_preview.snapshot(self.preview) if self.active_id else self.preview.snapshot()
+        if self.active_id and binary is self.last_view_binary:
+            return  # Do not report retransmission of an unchanged worker result as a new map.
         self.last_view_binary = binary
         if self.control_mode == 'mobile' and self.binary_emit:
             self.binary_emit(binary, self.config['map_frame'])
@@ -543,7 +549,9 @@ class ScannerManager:
                                 'frame_id': self.config['map_frame']})
 
     def view_snapshot(self):
-        if self.active_id or self.player:
+        if self.active_id:
+            return self.live_preview.snapshot(self.preview)
+        if self.player:
             return self.preview.snapshot()
         return self.last_view_binary
 
@@ -658,4 +666,5 @@ class ScannerManager:
         self._stop_driver()
         if self.bridge:
             self.bridge.close()
+        self.live_preview.close()
         self.store_lock.close()

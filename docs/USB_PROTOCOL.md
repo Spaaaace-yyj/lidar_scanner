@@ -4,6 +4,8 @@
 
 AOA request 51 查询版本、52 写入六个字符串、53 切换；手机重新枚举后电脑 claim bulk IN/OUT。manufacturer=`Spaaaace`、model=`LidarScanner`、version=`1.0`；Android accessory_filter 不绑定 version，以免小版本升级失配。参考 [AOA 官方协议](https://source.android.com/docs/core/interaction/accessories/aoa) 和 [Android USB accessory](https://developer.android.com/develop/connectivity/usb/accessory)。
 
+实时位姿、状态和回放进度各保留最新值，慢USB不会补播这些历史遥测；RPC响应、项目事件和错误仍走可靠有界队列。`view.reset` 清除旧预览及待发遥测，手机每次GLES绘制仅消费最新位姿。此策略不改变LSAO/1字节格式或电脑完整归档。
+
 ## 帧
 
 所有整数 **little endian**，连续字节流，USB read/write 边界与消息边界无关。

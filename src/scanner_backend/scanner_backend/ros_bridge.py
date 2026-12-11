@@ -67,9 +67,9 @@ class RosBridge:
         self.save_client = self.node.create_client(Trigger, '/point_lio/save_map')
         self.subscriptions = [
             self.node.create_subscription(CustomMsg, manager.config['lidar_topic'],
-                                          lambda _: manager.sensor('lidar'), qos_profile_sensor_data),
+                                          lambda _: manager.sensor('lidar'), qos_profile_sensor_data, raw=True),
             self.node.create_subscription(Imu, manager.config['imu_topic'],
-                                          lambda _: manager.sensor('imu'), qos_profile_sensor_data),
+                                          lambda _: manager.sensor('imu'), qos_profile_sensor_data, raw=True),
             self.node.create_subscription(PointCloud2, manager.config['cloud_topic'],
                                           self._cloud, QoSProfile(depth=20)),
             self.node.create_subscription(Odometry, manager.config['odom_topic'],

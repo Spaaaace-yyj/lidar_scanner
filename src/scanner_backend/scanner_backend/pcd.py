@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-import itertools
 import math
 from pathlib import Path
 import struct
@@ -171,13 +170,17 @@ class VoxelPreview:
     def __init__(self, voxel=0.12, maximum=120000, cache=350000):
         self.voxel, self.maximum, self.cache = voxel, maximum, cache
         self.points = OrderedDict()
+        self.values = np.empty((cache, 4), dtype='<f4')
+        self.generation = 0
         self.lock = threading.Lock()
 
     def clear(self):
         with self.lock:
+            self.generation += 1
             self.points.clear()
 
-    def add(self, binary):
+    def add(self, binary, generation=None):
+        generation = self.generation if generation is None else generation
         if not binary:
             return
         values = np.frombuffer(binary, dtype='<f4').reshape((-1, 4))
@@ -185,16 +188,25 @@ class VoxelPreview:
         if not len(values):
             return
         keys = np.floor(values[:, :3] / self.voxel).astype(np.int64)
-        _, indices = np.unique(keys, axis=0, return_index=True)
+        packed = keys.view('V24').reshape(-1)
+        _, indices = np.unique(packed, return_index=True)
         with self.lock:
-            for index in indices:
-                key = tuple(keys[index])
-                self.points[key] = tuple(values[index])
-            while len(self.points) > self.cache:
-                self.points.popitem(last=False)
+            if generation != self.generation: return
+            updates = {}
+            for key, index in zip(packed[indices].tolist(), indices):
+                slot = self.points.get(key)
+                if slot is None:
+                    slot = len(self.points) if len(self.points) < self.cache else self.points.popitem(last=False)[1]
+                    self.points[key] = slot
+                updates[slot] = index
+            # A batch may evict/reuse the same slot. Write only its final value.
+            slots = np.fromiter(updates, dtype=np.intp)
+            sources = np.fromiter(updates.values(), dtype=np.intp)
+            self.values[slots] = values[sources]
 
     def snapshot(self):
         with self.lock:
             step = max(1, math.ceil(len(self.points) / self.maximum))
-            values = list(itertools.islice(self.points.values(), 0, None, step))
-        return np.asarray(values, dtype='<f4').reshape((-1, 4)).tobytes()
+            # Dense slots stay valid after FIFO eviction. No Python tuple walk
+            # or whole-map float conversion on the application's event loop.
+            return self.values[:len(self.points):step].tobytes()

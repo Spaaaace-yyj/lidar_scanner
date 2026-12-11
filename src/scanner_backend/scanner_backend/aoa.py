@@ -309,7 +309,8 @@ class AoaServer:
                         self.loop.call_soon_threadsafe(receive)
                     if session.ready:
                         self._report('connected', '手机 App 握手完成，已连接',
-                                     preview_max_points=session.maximum, dropped_previews=session.outbox.dropped)
+                                     preview_max_points=session.maximum, dropped_previews=session.outbox.dropped,
+                                     telemetry_replaced=session.outbox.telemetry_replaced)
                     if time.monotonic() - session.last_received > 8:
                         self._report('timeout', '手机 App 8 秒未完成握手或未回复心跳，请解锁、打开 App 并确认配件授权')
                         break

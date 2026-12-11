@@ -4,7 +4,7 @@ All integers are little-endian. A bounded decoder handles arbitrary USB read
 boundaries. Session IDs prevent requests buffered by an old USB session running
 again after reconnect. Point clouds never pass through JSON or base64 in mobile mode.
 """
-from collections import deque
+from collections import OrderedDict, deque
 import json
 import struct
 import threading
@@ -93,11 +93,18 @@ class Outbox:
     def __init__(self):
         self.lock = threading.Lock()
         self.controls = deque(maxlen=64)
+        self.telemetry = OrderedDict()
+        self.telemetry_replaced = 0
         self.cloud = None
         self.dropped = 0
 
     def control(self, value, session=None):
         with self.lock:
+            event = value.get('event') if isinstance(value, dict) else None
+            if event in {'pose', 'status', 'replay'}:
+                if event in self.telemetry: self.telemetry_replaced += 1
+                self.telemetry[event] = (session, value)
+                return
             if len(self.controls) == self.controls.maxlen:
                 raise OverflowError('手机控制消息积压，请重新连接')
             self.controls.append((session, value))
@@ -110,15 +117,18 @@ class Outbox:
     def clear(self):
         with self.lock:
             self.controls.clear()
+            self.telemetry.clear()
             self.cloud = None
 
     def reset_preview(self):
         with self.lock:
             self.cloud = None
+            self.telemetry.clear()
 
     def take_envelope(self):
         with self.lock:
-            return self.controls.popleft() if self.controls else None
+            if self.controls: return self.controls.popleft()
+            return self.telemetry.popitem(last=False)[1] if self.telemetry else None
 
     def take_control(self):
         envelope = self.take_envelope()
