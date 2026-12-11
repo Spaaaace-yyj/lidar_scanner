@@ -37,7 +37,7 @@ class MobileSession:
     def send(self, value):
         if self.closed: return
         try:
-            self.outbox.control(value)
+            self.outbox.control(value, self.session)
         except OverflowError:
             self.close()
 
@@ -215,6 +215,7 @@ class AoaServer:
         self.manager, self.loop = manager, loop
         self.host_factory = host_factory
         self.stopped = threading.Event()
+        self.request_slots = threading.BoundedSemaphore(64)
         self.current = None
         self.state = {'state': 'waiting', 'connected': False, 'message': '等待小米 14 USB AOA 连接'}
         self.thread = threading.Thread(target=self._run, name='aoa-usb-host', daemon=True)
@@ -247,7 +248,12 @@ class AoaServer:
                 while not self.stopped.is_set() and not session.closed:
                     data = host.read()
                     for kind, sid, seq, payload in decoder.feed(data):
-                        self.loop.call_soon_threadsafe(session.receive, kind, sid, payload)
+                        if not self.request_slots.acquire(blocking=False):
+                            raise OverflowError('手机请求积压，请重连后查看电脑状态')
+                        def receive(s=session, k=kind, identity=sid, data=payload):
+                            try: s.receive(k, identity, data)
+                            finally: self.request_slots.release()
+                        self.loop.call_soon_threadsafe(receive)
                     if session.ready:
                         self.state = {'state': 'connected', 'connected': True, 'message': '小米 14 已连接',
                                       'preview_max_points': session.maximum, 'dropped_previews': session.outbox.dropped}
@@ -274,10 +280,11 @@ class AoaServer:
         heartbeat = 0.0
         try:
             while not self.stopped.is_set() and not session.closed:
-                control = session.outbox.take_control()
-                if control is not None:
+                envelope = session.outbox.take_envelope()
+                if envelope is not None:
+                    sid, control = envelope
                     if control.get('event') in {'view.reset', 'hello'}: chunks = None
-                    host.write(wire.json_frame(control, session.session)); continue
+                    host.write(wire.json_frame(control, sid)); continue
                 if time.monotonic() - heartbeat > 1:
                     host.write(wire.json_frame({'event': 'heartbeat', 'data': {}}, session.session))
                     heartbeat = time.monotonic(); continue

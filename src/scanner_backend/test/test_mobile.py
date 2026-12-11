@@ -135,3 +135,81 @@ class HelloTests(unittest.TestCase):
         s.receive(1,0,b'{"id":2147483643,"method":"session.hello"}')
         self.assertNotEqual(s.session,old);self.assertFalse(s.ready);self.assertFalse(s.responses)
         s.receive(1,old,b'{"id":2,"method":"scan.stop"}');m.dispatch.assert_called_once_with('scan.start',{})
+
+class EnvelopeTests(unittest.TestCase):
+    def test_response_retains_original_session_during_concurrent_hello(self):
+        from unittest.mock import Mock
+        s=MobileSession(Mock());sid=s.session
+        envelope=s.outbox.take_envelope()
+        s.receive(1,0,b'{"method":"session.hello"}')
+        self.assertEqual(envelope[0],sid)
+        self.assertNotEqual(s.session,envelope[0])
+
+import asyncio
+import queue
+import threading
+from scanner_backend.aoa import AoaServer
+from scanner_backend.ipc import IpcServer
+
+class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_threaded_host_roundtrip_and_detach_does_not_touch_manager(self):
+        from unittest.mock import Mock
+        incoming=queue.Queue();outgoing=queue.Queue();available=threading.Event();available.set()
+        class Host:
+            def connect(self):
+                if available.is_set(): available.clear();return True
+                return False
+            def read(self):
+                try: value=incoming.get(timeout=.03)
+                except queue.Empty:return b''
+                if isinstance(value,Exception):raise value
+                return value
+            def write(self,data):outgoing.put(data)
+            def close(self):pass
+        with tempfile.TemporaryDirectory() as root:
+            manager=ScannerManager(load_config(project_root=root),demo=True);manager.control_mode='mobile'
+            service=AoaServer(manager,asyncio.get_running_loop(),Host)
+            original_close=manager.close;manager.close=Mock(wraps=manager.close)
+            service.start()
+            async def receive(predicate):
+                deadline=time.monotonic()+3;decoder=wire.Decoder()
+                while time.monotonic()<deadline:
+                    while not outgoing.empty():
+                        for kind,sid,seq,payload in decoder.feed(outgoing.get_nowait()):
+                            if kind==1:
+                                value=json.loads(payload)
+                                if predicate(value):return sid,value
+                    await asyncio.sleep(.01)
+                self.fail('USB host roundtrip timed out')
+            try:
+                sid,_=await receive(lambda v:v.get('event')=='hello')
+                incoming.put(wire.json_frame({'id':10,'method':'session.open','params':{'protocol':1}},sid))
+                _,ready=await receive(lambda v:v.get('event')=='session.ready');self.assertEqual(ready['data']['session'],sid)
+                incoming.put(wire.json_frame({'id':11,'method':'project.create','params':{'name':'AOA roundtrip'}},sid))
+                _,response=await receive(lambda v:v.get('id')==11);self.assertTrue(response['ok'])
+                project=manager.selected_id
+                incoming.put(OSError('simulated USB detach'));await asyncio.sleep(.15)
+                self.assertEqual(manager.selected_id,project);manager.close.assert_not_called()
+            finally:
+                await asyncio.to_thread(service.close);original_close()
+
+    async def test_mobile_ipc_rejects_mutation_but_allows_qt_mode_probe(self):
+        with tempfile.TemporaryDirectory() as root:
+            manager=ScannerManager(load_config(project_root=root),demo=True);manager.control_mode='mobile'
+            server=IpcServer(manager,Path(root)/'control.sock');server.loop=asyncio.get_running_loop()
+            class Writer:
+                def __init__(self):self.output=[]
+                def write(self,data):self.output.append(json.loads(data))
+                async def drain(self):pass
+                def close(self):pass
+                async def wait_closed(self):pass
+            reader=asyncio.StreamReader();writer=Writer()
+            task=asyncio.create_task(server._client(reader,writer))
+            try:
+                reader.feed_data(b'{"id":1,"method":"project.create","params":{"name":"forbidden"}}\n{"id":2,"method":"status"}\n')
+                await asyncio.sleep(.03)
+                responses={v.get('id'):v for v in writer.output if 'id' in v}
+                self.assertFalse(responses[1]['ok']);self.assertTrue(responses[2]['ok'])
+                self.assertEqual(responses[2]['result']['control_mode'],'mobile');self.assertFalse(manager.store.list())
+            finally:
+                reader.feed_eof();await task;manager.close()

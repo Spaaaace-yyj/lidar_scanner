@@ -96,11 +96,11 @@ class Outbox:
         self.cloud = None
         self.dropped = 0
 
-    def control(self, value):
+    def control(self, value, session=None):
         with self.lock:
             if len(self.controls) == self.controls.maxlen:
                 raise OverflowError('手机控制消息积压，请重新连接')
-            self.controls.append(value)
+            self.controls.append((session, value))
 
     def preview(self, binary, frame_id):
         with self.lock:
@@ -116,9 +116,13 @@ class Outbox:
         with self.lock:
             self.cloud = None
 
-    def take_control(self):
+    def take_envelope(self):
         with self.lock:
             return self.controls.popleft() if self.controls else None
+
+    def take_control(self):
+        envelope = self.take_envelope()
+        return envelope[1] if envelope is not None else None
 
     def take_cloud(self):
         with self.lock:
