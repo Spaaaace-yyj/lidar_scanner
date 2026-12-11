@@ -55,7 +55,7 @@ sudo apt install -y python3-usb libusb-1.0-0
 
 手机模式会在创建项目管理器和 ROS 观察线程之前检查 PyUSB 与 libusb。缺依赖时直接退出并给出安装命令，避免只显示通用的 udev/数据线错误而保持后台运行。Qt 模式不进行此项检查。
 
-如果更新了 Python 后台源码，先关闭服务，执行 `git pull` 和 `./build.sh` 更新安装目录，再重新启动。Ctrl+C 期间 ROS 上下文关闭引起的 `ExternalShutdownException` 会由观察线程正常处理；其他执行异常仍会报告。
+如果更新了 Python 后台源码，先关闭服务，执行 `git pull` 和 `./build.sh` 更新安装目录，再重新启动。应用统一处理 Ctrl+C/终止信号，先保存项目再关闭 ROS，保留原生地图保存服务的可用性；外部上下文关闭引起的 `ExternalShutdownException` 由观察线程正常处理，其他执行异常仍会报告。
 
 ## 无雷达调试
 

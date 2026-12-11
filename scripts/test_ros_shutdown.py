@@ -42,7 +42,7 @@ def check_backend_sigint():
         logfile = root / 'backend.log'
         with logfile.open('w') as stream:
             process = subprocess.Popen([
-                sys.executable, '-u', '-m', 'scanner_backend.app',
+                sys.executable, '-u', __file__, '--backend-worker',
                 '--config', str(root / 'settings.json'),
                 '--socket', str(root / 'control.sock'),
                 '--project-root', str(root / 'projects'),
@@ -66,10 +66,29 @@ def check_backend_sigint():
         assert 'Traceback' not in output, output
         assert 'Exception in thread' not in output, output
         assert 'ExternalShutdownException' not in output, output
+        assert 'ROS context active before project cleanup' in output, output
     print('Backend SIGINT: exit code 0 and no observer traceback', flush=True)
 
 
+def run_backend_worker():
+    from scanner_backend.app import main
+    from scanner_backend.manager import ScannerManager
+    original_close = ScannerManager.close
+    def checked_close(manager):
+        try:
+            assert manager.bridge is not None and manager.bridge.rclpy.ok(), 'ROS shut down before project cleanup'
+            print('ROS context active before project cleanup', flush=True)
+        finally:
+            original_close(manager)
+    ScannerManager.close = checked_close
+    main()
+
+
 if __name__ == '__main__':
+    if '--backend-worker' in sys.argv:
+        sys.argv.remove('--backend-worker')
+        run_backend_worker()
+        raise SystemExit(0)
     parser = argparse.ArgumentParser()
     parser.add_argument('--external-context', action='store_true')
     args = parser.parse_args()

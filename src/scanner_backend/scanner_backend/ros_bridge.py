@@ -50,13 +50,16 @@ class RosBridge:
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
         from rclpy.qos import QoSProfile, qos_profile_sensor_data
+        from rclpy.signals import SignalHandlerOptions
         from sensor_msgs.msg import Imu, PointCloud2
         from nav_msgs.msg import Odometry
         from livox_ros_driver2.msg import CustomMsg
         from std_srvs.srv import Trigger
 
         self.manager, self.rclpy = manager, rclpy
-        rclpy.init(args=[])
+        # The application owns SIGINT/SIGTERM and must save the project while
+        # ROS is still available (including the native Point-LIO save service).
+        rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
         self.node = Node('scanner_observer')
         self.executor = SingleThreadedExecutor()
         self.executor.add_node(self.node)
@@ -131,4 +134,4 @@ class RosBridge:
         self.thread.join(timeout=3)
         self.node.destroy_node()
         if self.rclpy.ok():
-            self.rclpy.shutdown()
+            self.rclpy.shutdown(uninstall_handlers=False)
