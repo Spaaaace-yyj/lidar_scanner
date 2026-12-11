@@ -1,5 +1,32 @@
 # 交付记录
 
+## 手机依赖检查与 ROS 退出修复 · 2026-12-11
+
+现场问题：当前终端的 plugdev 权限已经生效，但系统 Python 缺少 PyUSB，手机服务只显示通用 udev/数据线错误；Ctrl+C 时 ROS 观察线程抛出 ExternalShutdownException。
+
+代码基线：[c084f25](https://github.com/Spaaaace-yyj/lidar_scanner/commit/c084f25d90397fb717cf2d9f2dfab475aa0e11c0)。
+[完整 CI](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48733633104) 已通过：
+
+- 54 项后端测试、7 项构建环境回归。
+- Ubuntu 22.04 / Humble 全部 5 个包构建，原有 Qt/VTK 操作流程。
+- 实际外部 ROS 上下文关闭，观察线程正常退出。
+- 实际后台 SIGINT：关闭项目前 ROS 保持可用，最终退出码 0，无观察线程堆栈。
+- 实际 Point-LIO 程序合成输入、官方消息接口、MCAP、完整点云和原生 PCD 保存流程。
+
+手机模式会在创建项目管理器和 ROS 线程之前检查系统 Python 的 PyUSB / libusb，失败时退出并显示 apt 安装命令。应用统一处理 SIGINT/SIGTERM，保存项目后再关闭 ROS；观察线程处理正常关闭异常，其他异常继续报告。手机 App 和通信协议保持本次 v0.2 基线。
+
+更新方法：
+
+```bash
+sudo apt update
+sudo apt install -y python3-usb libusb-1.0-0
+git pull
+./build.sh
+./scripts/start_mobile_service.sh
+```
+
+这些依赖安装到 Ubuntu 系统 Python。详细检查命令与故障分阶段说明见 [USB 手机部署](07_mobile_aoa.md#缺少-usb-依赖时)。本次提交最后补充验证记录，运行时代码与已验证的代码基线相同。
+
 ## v0.2 USB 手机扩展 · 2026-12-11
 
 增加独立 USB AOA 手机模式和配套 Flutter 横屏终端，Qt 与手机两个实时入口互斥。手机拔线、锁屏或退出界面后后台继续扫描；重连恢复当前项目及地图。雷达断联仍按既有规则终结项目并保存已有数据。
