@@ -12,6 +12,7 @@ from . import usb_protocol as wire
 MANUFACTURER = 'Spaaaace'
 MODEL = 'LidarScanner'
 PRODUCT_IDS = (0x2D00, 0x2D01)
+PRE_AOA_DEVICES = {(0x18D1, 0x4E11)}  # Observed Xiaomi 14 / HyperOS USB identity.
 METHODS = {
     'status', 'settings.get', 'settings.update', 'projects.list', 'project.info',
     'project.create', 'project.open', 'project.rename', 'project.trash', 'project.export',
@@ -156,18 +157,25 @@ class MobileSession:
 
 
 class PyUsbHost:
-    """Only probes Xiaomi VID before AOA; never claims the optional ADB interface."""
-    def __init__(self, vendors=(0x2717,)):
+    """Probe known phone identities; claim only the AOA accessory interface."""
+    def __init__(self, vendors=None):
         import usb.core
         import usb.util
         self.usb, self.util = usb.core, usb.util
-        self.vendors = set(vendors)
+        self.vendors = {0x2717} if vendors is None else set(vendors)
+        self.products = PRE_AOA_DEVICES if vendors is None else set()
         self.device = self.interface = self.input = self.output = None
+        self.claimed = self.kernel_detached = False
         self.packet = 512
+        self.report = lambda state, message: None
 
     def connect(self):
-        for device in self.usb.find(find_all=True):
+        devices = list(self.usb.find(find_all=True))
+        matched = False
+        for device in devices:
+            identity = f'{device.idVendor:04x}:{device.idProduct:04x}'
             if device.idVendor == 0x18D1 and device.idProduct in PRODUCT_IDS:
+                self.report('accessory', '已识别 AOA 配件 ' + identity + '，正在打开接口 0')
                 try:
                     configuration = device.get_active_configuration()
                 except self.usb.USBError:
@@ -181,24 +189,42 @@ class PyUsbHost:
                     if incoming is None or outgoing is None: continue
                     self.device = device
                     self.interface = interface.bInterfaceNumber
-                    try: device.set_auto_detach_kernel_driver(True)
-                    except (NotImplementedError, self.usb.USBError): pass
+                    try:
+                        if device.is_kernel_driver_active(self.interface):
+                            device.detach_kernel_driver(self.interface)
+                            self.kernel_detached = True
+                    except NotImplementedError:
+                        pass
                     self.util.claim_interface(device, self.interface)
+                    self.claimed = True
                     self.input, self.output = incoming.bEndpointAddress, outgoing.bEndpointAddress
                     self.packet = outgoing.wMaxPacketSize
                     return True
-            if device.idVendor in self.vendors:
+                raise RuntimeError('AOA 配件 ' + identity + ' 的接口 0 没有双向 bulk 端点，请拔插手机重试')
+            if device.idVendor in self.vendors or (device.idVendor, device.idProduct) in self.products:
+                matched = True
+                self.report('probing', '发现手机 ' + identity + '，正在查询 AOA 协议')
                 try:
                     version = bytes(device.ctrl_transfer(0xC0, 51, 0, 0, 2, timeout=500))
-                    if len(version) != 2 or int.from_bytes(version, 'little') == 0: continue
+                    if len(version) != 2 or int.from_bytes(version, 'little') == 0:
+                        self.report('waiting', '手机 ' + identity + ' 未返回有效 AOA 协议，请解锁并重新插线')
+                        continue
+                    self.report('switching', '手机 ' + identity + ' 支持 AOA ' +
+                                str(int.from_bytes(version, 'little')) + '，正在请求切换配件模式')
                     values = [MANUFACTURER, MODEL, 'Handheld LiDAR scanner', '1.0',
                               'https://github.com/Spaaaace-yyj/lidar_scanner_mobile', 'LidarScanner-USB']
                     for index, value in enumerate(values):
                         device.ctrl_transfer(0x40, 52, 0, index, value.encode() + b'\0', timeout=500)
                     device.ctrl_transfer(0x40, 53, 0, 0, None, timeout=500)
+                    self.report('reenumerating', 'AOA 切换请求已发送，等待 18d1:2d00/2d01；请在手机确认配件授权')
                 finally:
                     self.util.dispose_resources(device)
                 return False  # Device re-enumerates as Google VID, poll again.
+        if not matched:
+            inventory = ', '.join(sorted({f'{d.idVendor:04x}:{d.idProduct:04x}' for d in devices})[:32]) or '无'
+            allowed = [f'{vendor:04x}:*' for vendor in sorted(self.vendors)]
+            allowed += [f'{vendor:04x}:{product:04x}' for vendor, product in sorted(self.products)]
+            self.report('waiting', '等待支持的手机（' + ' 或 '.join(allowed) + '）；当前 USB：' + inventory)
         return False
 
     def read(self):
@@ -219,10 +245,14 @@ class PyUsbHost:
     def close(self):
         if self.device is not None:
             try:
-                if self.interface is not None: self.util.release_interface(self.device, self.interface)
+                if self.claimed: self.util.release_interface(self.device, self.interface)
             except self.usb.USBError: pass
-            self.util.dispose_resources(self.device)
-        self.device = self.interface = None
+            try:
+                if self.kernel_detached: self.device.attach_kernel_driver(self.interface)
+            except (NotImplementedError, self.usb.USBError): pass
+            finally: self.util.dispose_resources(self.device)
+        self.device = self.interface = self.input = self.output = None
+        self.claimed = self.kernel_detached = False
 
 
 class AoaServer:
@@ -233,6 +263,7 @@ class AoaServer:
         self.request_slots = threading.BoundedSemaphore(64)
         self.current = None
         self.state = {'state': 'waiting', 'connected': False, 'message': '等待小米 14 USB AOA 连接'}
+        self.reported = {}
         self.thread = threading.Thread(target=self._run, name='aoa-usb-host', daemon=True)
 
     def start(self):
@@ -246,17 +277,24 @@ class AoaServer:
         session = self.current
         if session: session.preview(binary, frame_id)
 
+    def _report(self, state, message, **details):
+        self.state = {'state': state, 'connected': state == 'connected', 'message': message, **details}
+        if self.reported.get(state) == message: return
+        self.reported[state] = message
+        print('[USB AOA] ' + message, flush=True)
+        self.loop.call_soon_threadsafe(self.manager.log, 'USB AOA', message)
+
     def _run(self):
-        previous_error = ''
         while not self.stopped.is_set():
-            host = None
+            host = session = writer = None
             try:
                 host = self.host_factory()
+                host.report = self._report
                 if not host.connect():
                     host.close(); self.stopped.wait(0.8); continue
                 session = MobileSession(self.manager)
                 self.current = session
-                self.state = {'state': 'handshaking', 'connected': False, 'message': 'USB 已连接，等待手机授权及 App 会话'}
+                self._report('handshaking', 'AOA 接口 0 已打开，等待手机授权及 App 会话')
                 decoder = wire.Decoder()
                 writer = threading.Thread(target=self._write, args=(host, session), name='aoa-writer', daemon=True)
                 writer.start()
@@ -270,25 +308,23 @@ class AoaServer:
                             finally: self.request_slots.release()
                         self.loop.call_soon_threadsafe(receive)
                     if session.ready:
-                        self.state = {'state': 'connected', 'connected': True, 'message': '小米 14 已连接',
-                                      'preview_max_points': session.maximum, 'dropped_previews': session.outbox.dropped}
+                        self._report('connected', '手机 App 握手完成，已连接',
+                                     preview_max_points=session.maximum, dropped_previews=session.outbox.dropped)
                     if time.monotonic() - session.last_received > 8:
+                        self._report('timeout', '手机 App 8 秒未完成握手或未回复心跳，请解锁、打开 App 并确认配件授权')
                         break
-                session.close(); writer.join(timeout=2)
             except Exception as error:
-                message = str(error)
-                self.state = {'state': 'error', 'connected': False, 'message': message}
-                if message != previous_error:
-                    print('[USB AOA] ' + message + '；请检查 udev 权限、数据线和手机授权。', file=sys.stderr, flush=True)
-                    self.loop.call_soon_threadsafe(self.manager.log, 'USB AOA', message + '；请检查 udev 权限、数据线和手机授权。')
-                    previous_error = message
+                self._report('error', str(error) + '；请检查 udev 权限、数据线和手机授权。')
                 self.stopped.wait(1)
             finally:
-                if self.current: self.current.close()
-                self.current = None
+                if session:
+                    session.close()
+                    if writer: writer.join(timeout=2)
+                    self.current = None
                 if host: host.close()
-                if self.state['state'] != 'error':
-                    self.state = {'state': 'waiting', 'connected': False, 'message': '等待手机连接，电脑采集继续运行'}
+                if session and self.state['state'] not in {'error', 'timeout'}:
+                    self._report('waiting', '等待手机重连，电脑采集继续运行')
+                if session: self.reported.clear()
 
     def _write(self, host, session):
         chunks = None

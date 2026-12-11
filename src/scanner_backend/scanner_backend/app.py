@@ -37,7 +37,7 @@ async def serve(args):
     mobile = None
     if args.aoa:
         from .aoa import AoaServer, PyUsbHost
-        mobile = AoaServer(manager, loop, lambda: PyUsbHost(args.usb_vendor or [0x2717]))
+        mobile = AoaServer(manager, loop, lambda: PyUsbHost(args.usb_vendor))
         manager.mobile_status = lambda: dict(mobile.state)
         manager.binary_emit = lambda data, frame: loop.call_soon_threadsafe(mobile.preview, data, frame)
         server.listeners.append(mobile.event)
@@ -84,7 +84,7 @@ def main():
     parser.add_argument('--project-root', default='')
     parser.add_argument('--aoa', action='store_true', help='Exclusive phone control mode over USB AOA')
     parser.add_argument('--usb-vendor', action='append', type=lambda v: int(v, 0),
-                        help='Phone vendor ID allowed before AOA, default Xiaomi 0x2717')
+                        help='Override pre-AOA phone vendor IDs; defaults: Xiaomi 0x2717 and exact 18d1:4e11')
     args = parser.parse_args()
     try:
         asyncio.run(serve(args))

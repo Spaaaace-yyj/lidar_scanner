@@ -12,7 +12,25 @@
 ./scripts/start_mobile_service.sh
 ```
 
-手机APK构建/安装见 [手机仓库 Ubuntu/VSCode 指南](https://github.com/Spaaaace-yyj/lidar_scanner_mobile/blob/main/docs/BUILD_UBUNTU.md)。电脑通过python3-usb/libusb做AOA host，默认探测小米VID2717。切换后识别18d1:2d00/2d01，只claim interface0。
+手机APK构建/安装见 [手机仓库 Ubuntu/VSCode 指南](https://github.com/Spaaaace-yyj/lidar_scanner_mobile/blob/main/docs/BUILD_UBUNTU.md)。电脑通过python3-usb/libusb做AOA host，默认探测小米VID `2717`，以及实机出现的 `18d1:4e11`。不会对其他 Google USB 设备主动发送切换请求。切换后识别 `18d1:2d00/2d01`，仅接管配件接口0，保留可选的ADB接口1。其他手机可用 `--usb-vendor 0x厂商ID` 显式覆盖探测厂商列表，且需要相应udev权限。
+
+## 手机停留在“连接你的扫描仪”
+
+小米14在当前HyperOS下可能先枚举为 `18d1:4e11`；`lsusb` 对这个ID显示的旧名称“Google Inc. Nexus One”不代表手机型号识别错误。早期版本只探测 `2717`，会跳过该设备，既无AOA切换请求，也无手机配件授权提示。升级电脑后台并重新安装规则：
+
+```bash
+# 先关闭手机后台，等待当前项目保存完成
+git pull
+./build.sh
+./scripts/install_aoa_rules.sh
+# id -nG 已含 plugdev 则无需再次注销；拔下USB线
+./scripts/start_mobile_service.sh
+# 手机解锁、App前台，再接上USB数据线并确认配件授权
+```
+
+本次修复仅在电脑端，已有手机APK无需重编译。终端会依次报告发现 `18d1:4e11`（或 `2717:*`）、查询AOA协议、请求切换、识别 `18d1:2d00/2d01`、打开接口0、App握手完成；同一等待状态不会每次轮询都打印。日志同时写入后台应用日志。若只到“接口0已打开”后超时，检查手机是否已授权并打开App；若权限失败，检查规则安装、`id -nG` 和拔插是否完成。
+
+仅显示 `backend ready` 代表后台已启动，不代表手机已连通。需要继续排查时保留从启动到重插USB后的完整 `[USB AOA]` 输出及新的 `lsusb` 输出。
 
 | 模式 | 启动入口 | 控制端 |
 |---|---|---|

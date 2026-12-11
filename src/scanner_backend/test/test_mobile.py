@@ -101,7 +101,10 @@ class UsbHostTests(unittest.TestCase):
         host.usb=SimpleNamespace(find=lambda **_:devices,USBError=OSError,USBTimeoutError=TimeoutError)
         host.util=SimpleNamespace(endpoint_type=lambda v:v&3,endpoint_direction=lambda v:v&128,
             ENDPOINT_TYPE_BULK=2,ENDPOINT_IN=128,ENDPOINT_OUT=0,claim_interface=Mock(),release_interface=Mock(),dispose_resources=Mock())
-        host.vendors={0x2717};host.device=host.interface=host.input=host.output=None;host.packet=512
+        from scanner_backend.aoa import PRE_AOA_DEVICES
+        host.vendors={0x2717};host.products=PRE_AOA_DEVICES
+        host.device=host.interface=host.input=host.output=None;host.packet=512
+        host.claimed=host.kernel_detached=False;host.report=Mock()
         return host
     def test_switch_uses_official_requests_and_null_terminated_identity(self):
         from unittest.mock import Mock
@@ -116,9 +119,15 @@ class UsbHostTests(unittest.TestCase):
         class Interface(list):
             def __init__(self,number,endpoints): super().__init__(endpoints);self.bInterfaceNumber=number
         eps=[SimpleNamespace(bmAttributes=2,bEndpointAddress=0x81,wMaxPacketSize=512),SimpleNamespace(bmAttributes=2,bEndpointAddress=2,wMaxPacketSize=512)]
-        d=Mock(idVendor=0x18d1,idProduct=0x2d01);d.get_active_configuration.return_value=[Interface(1,eps),Interface(0,eps)]
+        d=Mock(spec_set=['idVendor','idProduct','get_active_configuration','set_configuration',
+                        'is_kernel_driver_active','detach_kernel_driver','attach_kernel_driver'])
+        d.idVendor=0x18d1;d.idProduct=0x2d01
+        d.is_kernel_driver_active.return_value=False
+        d.get_active_configuration.return_value=[Interface(1,eps),Interface(0,eps)]
         host=self.host([d]);self.assertTrue(host.connect());host.util.claim_interface.assert_called_once_with(d,0)
         self.assertEqual((host.input,host.output),(0x81,2));host.close();host.util.release_interface.assert_called_once_with(d,0)
+        d.is_kernel_driver_active.assert_called_once_with(0)
+        d.detach_kernel_driver.assert_not_called();d.attach_kernel_driver.assert_not_called()
     def test_write_handles_partial_and_exact_packet_zlp(self):
         from unittest.mock import Mock
         host=self.host([]);host.device=Mock();host.output=2;host.device.write.side_effect=[200,312,0]
