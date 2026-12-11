@@ -52,7 +52,7 @@ Dart请求ID范围1..1000000；原生保留2147483643（hello探测）、2147483
 
 80000×16×4≈**5.12 MB/s** 是点云 payload 估算，不是已测吞吐。大地图只影响电脑归档规模，手机传输/显存点数有界；全量录包、PCD不经过该预览队列。USB慢只降低预览更新，不阻塞原始保存。
 
-支持方法：status、settings.get/update、projects.list、project.info/create/open/rename/trash/export、driver.start/stop/restart、scan.start/stop、pcd.open、replay.open/play/pause/seek/speed/close、files.list、shutdown；另有 ping、view.sync。files.list仅列电脑主目录/项目根目录下文件夹与PCD，最多300项，跳过隐藏项和越界符号链接。所有路径指电脑。
+支持方法：status、settings.get/update、projects.list、project.info/create/open/rename/trash/export、driver.start/stop/restart、scan.start/stop、pcd.open、replay.open/play/pause/seek/speed/close、files.list、shutdown；另有 ping、view.sync。files.list仅列电脑主目录/项目根目录下文件夹与PCD，最多300项，跳过隐藏项和越界符号链接。所有路径指电脑。status.pcd_path 表示当前打开的电脑 PCD 文件，重连同步时保留；新建、打开项目或切换回放时清除。
 
 `shutdown`是显式关闭电脑服务；普通 USB disconnect / App pause / App exit 不调用它。Qt模式不会创建AOA host，手机模式的本地IPC只允许status探测，不能成为第二控制端。
 

@@ -22,6 +22,8 @@ Ubuntu 22.04 / ROS 2 Humble 上的手持激光建图工作台。使用 DJI 农�
 
 **Qt与手机模式互斥**：Qt继续使用 `./scripts/start_scanner.sh`；手机模式使用独立入口 `./scripts/start_mobile_service.sh`。切换前关闭当前服务并等待保存完成。详细部署、断线语义与验收见 [手机AOA说明](docs/07_mobile_aoa.md)，APK编译见手机仓库README。当前自动测试不替代真实手机/雷达硬件验收。
 
+v0.2 的完整 Ubuntu / Humble、Qt、Point-LIO / MCAP 自动验证已通过，结果见 [交付记录](docs/06_delivery_report.md)。手机端 [APK 与验证记录](https://github.com/Spaaaace-yyj/lidar_scanner_mobile/actions/runs/48721544734) 已提供；小米 14 实际 USB 连接与扫描性能按真机清单验收。
+
 ## 第一版功能
 
 - 雷达驱动启动、停止和手动重启；显示点云 / IMU 连接状态与频率。
