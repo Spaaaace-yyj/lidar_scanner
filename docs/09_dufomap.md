@@ -126,3 +126,11 @@ ros2 bag play /原始录包目录 --clock --topics /livox/lidar /livox/imu
 ```
 
 播放结束后先给Point-LIO留出处理时间，再Ctrl+C停止派生录包和建图。然后用 `--bag` 配合 `--cloud-topic /dufomap/cloud_registered --odom-topic /dufomap/odometry` 导出。此补充流程需要原始时间戳、IMU和实际参数正确；它不是对旧合并PCD直接补造位姿。
+
+## 交付验证 · 2026-12-12
+
+代码基线：[`1478953`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/1478953a36c34677b8344e4ba6a888a240ae8eb7)。[完整CI](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48962287944)通过71项后台测试、7项构建环境测试、官方DUFOMap1.1.1原生算法测试、完整Humble工作空间构建、ROS关闭、Qt/VTK操作，以及合成原始输入经过真实Point-LIO/MCAP后再导出的流程。
+
+新增回归覆盖世界点云不二次变换、IMU到LiDAR外参组合、wxyz顺序、纳秒精度匹配/SLERP与禁止外推、采集配置快照、文件保护、PCD完整性。算法测试使用世界原点之外的静态墙面和短时移动面片，验证保留静态墙、删除部分动态面片、XYZI及坐标不变和点数守恒。该合成测试不代表实际去人准确率；尚未接收用户这次实录文件，实际效果由上述60秒片段对照验证。
+
+本节后的文档提交仅补充验证记录，运行时代码与上述基线一致。
