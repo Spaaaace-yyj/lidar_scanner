@@ -6,7 +6,7 @@ if [[ ! -f /opt/ros/humble/setup.bash ]]; then
 fi
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  build-essential cmake git libgoogle-glog-dev python3-colcon-common-extensions python3-numpy python3-usb libusb-1.0-0 \
+  build-essential cmake git libgoogle-glog-dev python3-colcon-common-extensions python3-numpy python3-yaml python3-usb libusb-1.0-0 \
   qtbase5-dev libqt5opengl5-dev libvtk9-qt-dev fonts-noto-cjk \
   ros-humble-pcl-ros ros-humble-tf2-eigen ros-humble-tf2-geometry-msgs \
   ros-humble-rosbag2 ros-humble-rosbag2-storage-mcap ros-humble-ament-cmake-auto \

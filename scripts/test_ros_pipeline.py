@@ -125,6 +125,17 @@ def verify_pipeline(root):
         assert types['/livox/lidar'] == 'livox_ros_driver2/msg/CustomMsg', types
         assert types['/livox/imu'] == 'sensor_msgs/msg/Imu', types
         assert types['/aft_mapped_to_init'] == 'nav_msgs/msg/Odometry', types
+        from scanner_backend.dufomap_export import export_bag, project_source, read_frame
+        bag, parameters, settings = project_source(path)
+        exported = root / ('dufomap-' + project['id'])
+        conversion = export_bag(bag, exported, parameters,
+                                cloud_topic=settings['cloud_topic'], odom_topic=settings['odom_topic'],
+                                map_frame=settings['map_frame'])
+        assert conversion['frames'] >= 2 and conversion['points'] > 0
+        assert conversion['exact_matches'] > 0
+        converted, viewpoint = read_frame(exported / 'pcd/000000.pcd')
+        assert converted.shape[1] == 4 and len(viewpoint) == 7
+        print('ROS bag DUFOMap export passed: MCAP, real Point-LIO stamps, saved extrinsics and world-frame PCD', flush=True)
         print('ROS pipeline passed: official raw types, real Point-LIO outputs, MCAP, native PCD and archive', flush=True)
         print('SYNTHETIC integration project: ' + str(path), flush=True)
     finally:

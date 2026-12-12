@@ -17,6 +17,7 @@
   <exec_depend>rosbag2</exec_depend>
   <exec_depend>rosbag2_storage_mcap</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-usb</exec_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

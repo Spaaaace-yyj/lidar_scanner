@@ -1,0 +1,3 @@
+# Install in an isolated virtual environment, never into the ROS system Python.
+dufomap==1.1.1
+numpy>=1.23
