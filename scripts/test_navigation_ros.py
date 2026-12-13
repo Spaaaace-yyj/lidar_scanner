@@ -36,8 +36,14 @@ def main():
     floor = np.column_stack([x.ravel(), y.ravel(), np.full(x.size, -1.25), np.full(x.size, 42.)])
     y, z = np.meshgrid(np.arange(-.975, 1., .05), np.arange(-1.25, .75, .05))
     wall = np.column_stack([np.full(y.size, .525), y.ravel(), z.ravel(), np.full(y.size, 83.)])
+    x, y = np.meshgrid(np.arange(1.025, 7., .05), np.arange(-.975, 1., .05))
+    slope = np.tan(np.deg2rad(28.))
+    ramp = np.column_stack([x.ravel(), y.ravel(), -1.25+slope*(x.ravel()-1.), np.full(x.size, 27.)])
+    elevated = np.array([[5.025, .425, -1.25+slope*4.025+.22, 111.],
+                         [5.025, -.425, -1.25+3.5, 91.]])
+    source_points = np.vstack([floor, wall, ramp, elevated])
     source = root/'handheld.pcd'
-    write_frame(source, np.vstack([floor, wall]).astype('<f4').tobytes(), [0,0,0,1,0,0,0])
+    write_frame(source, source_points.astype('<f4').tobytes(), [0,0,0,1,0,0,0])
     # Actual dev_new_urdf robot has a tilted MID360 and an IMU offset. It is
     # reference TF only: loading the MAP must not apply this mount again.
     default_urdf = default_robot_urdf()
@@ -100,6 +106,8 @@ def main():
         assert not np.allclose(a,np.eye(4)), 'test must include a nontrivial mounting transform'
         np.testing.assert_array_equal(report['T_map_pcd_runtime'],np.eye(4))
         assert report['navigation_branch']=='dev_new_urdf'
+        assert report['output_points']==len(source_points), '3D ramp/overhead points must be preserved'
+        assert report['statistics']['ground_height_max'] > 2.5, 'ramp still limited by global Z band'
         assert (root/'bundle/scan.pcd').read_bytes()==(root/'bundle/map_frame.pcd').read_bytes()
         subprocess.run([str(binary), str(root/'bundle/scan.pcd'), str(root/'bundle/map_frame.pcd')], check=True)
         message = received[-1]
@@ -119,11 +127,14 @@ def main():
         assert at(1.975, -2.475)==100, 'world XY wall coordinates do not match Nav2'
         assert at(2.525, -3.475)==0, 'observed floor is not traversable'
         assert at(.6,-4.4)==-1, 'unobserved padding must remain unknown'
+        assert at(1.975,2.025)==0, 'high ramp ground was blocked by datum-relative height'
+        assert at(1.575,2.025)==100, 'obstacle on the high ramp is missing'
+        assert at(2.425,2.025)==0, 'overhead return incorrectly blocks ground far below it'
         (root/'acceptance.json').write_text(json.dumps({'state':'passed','robot_reference_TF':a.tolist(),
           'prior_map_loading':'as_is_map_frame','T_map_pcd_runtime':report['T_map_pcd_runtime'],
           'navigation_branch':report['navigation_branch'], 'map_server_statistics':stats,
           'source_navigation_commit':report['navigation_commit']}, indent=2))
-        print('PASS: dev_new_urdf PCL AS-IS map loading, lc_sentry2027 reference TF, Nav2 origin/axis and unknown/free/occupied cells', flush=True)
+        print('PASS: dev_new_urdf PCL AS-IS map loading, lc_sentry2027 reference TF, Nav2 origin/axis, continuous ramp and relative-height obstacles', flush=True)
         return 0
     finally:
         for process in processes:

@@ -22,6 +22,7 @@ import numpy as np
 
 from .pcd import _header, iter_pcd_xyzi
 from .storage import atomic_json, utc_now
+from .terrain import ground_model
 
 NAV_REPOSITORY = 'https://github.com/LC-RoboMaster/LCRM_Navigation'
 NAV_BRANCH = 'dev_new_urdf'
@@ -40,9 +41,13 @@ class NavigationOptions:
     offset_x: float = 0.
     offset_y: float = 0.
     ground_z: float | None = None  # measured AFTER rotation, before translation
-    ground_band: float = .3
+    ground_band: float = .3  # seed search tolerance, NOT total ramp height range
     ground_tolerance: float = .06
     ground_quantile: float = .2
+    max_slope_deg: float = 30.
+    ceiling_z: float | None = None  # FINAL map Z; affects 2D only
+    ground_seed_x: float | None = None  # optional ground pick in FINAL map XY
+    ground_seed_y: float | None = None
     terrain_cell: float = .2
     minimum_ground_points: int = 10
     min_obstacle_height: float = .1
@@ -62,12 +67,17 @@ class NavigationOptions:
             raise ValueError('导航导出参数必须为有限数字')
         if not (.01 <= self.resolution <= .5 and .05 <= self.terrain_cell <= 1.
                 and self.resolution <= self.terrain_cell and 0. <= self.ground_quantile <= .5
+                and 0. < self.max_slope_deg <= 60.
                 and 0.02 <= self.ground_band <= 1. and 0 < self.ground_tolerance <= self.ground_band
                 and 0 < self.min_obstacle_height < self.max_obstacle_height <= 5.
                 and self.ground_tolerance < self.min_obstacle_height
                 and 0 < self.max_step_height <= 1. and 0 <= self.ground_fill_radius <= .5
                 and 0 <= self.padding <= 10.):
             raise ValueError('分辨率、地面范围或障碍高度参数无效，请检查参数关系')
+        if (self.ground_seed_x is None) != (self.ground_seed_y is None):
+            raise ValueError('地面起点 X/Y 必须同时指定，使用最终 map 坐标')
+        if self.ceiling_z is not None and self.ceiling_z < self.max_obstacle_height:
+            raise ValueError('天花板 Z 上限必须不低于基准地面加机器人净空高度；上坡时还需留出最高坡面净空')
         for k in ['minimum_ground_points', 'minimum_obstacle_points', 'maximum_cells']:
             if isinstance(values[k], bool) or int(values[k]) != values[k] or values[k] < 1:
                 raise ValueError(k + ' 必须为正整数')
@@ -292,79 +302,33 @@ def _estimate_ground(sample):
     raise ValueError('未找到有足够面积的近水平地面；请在三维视图拾取地面或手动指定旋转后的地面 Z')
 
 
-def _neighbor_sum(values):
-    padded = np.pad(values, 1)
-    result = np.zeros_like(values)
-    for y in range(3):
-        for x in range(3):
-            result += padded[y:y+values.shape[0], x:x+values.shape[1]]
-    return result
-
-
 def _rasterize(path, options, origin, width, height, check, progress):
     resolution = options.resolution
-    scale = max(1, math.ceil(options.terrain_cell / resolution))
-    coarse_width, coarse_height = math.ceil(width/scale), math.ceil(height/scale)
-    bin_width = .02
-    bins = max(1, math.ceil(2 * options.ground_band / bin_width))
-    # Explicit memory bound independent of map scan count and UI preview budget.
-    if coarse_width * coarse_height * bins > 32_000_000:
-        raise ValueError('地面统计网格过大；请裁剪地图、增大地形单元或减小地面高度范围')
-    hist = np.zeros((bins, coarse_height, coarse_width), dtype=np.uint32)
-    height_sums = np.zeros(hist.shape, dtype=np.float64)
-    for points in iter_pcd_xyzi(path):
-        check()
-        mask = np.abs(points[:, 2]) <= options.ground_band
-        ground = points[mask]
-        xy = np.floor((ground[:, :2]-origin) / (resolution * scale)).astype(np.int64)
-        xy[:, 0] = np.clip(xy[:, 0], 0, coarse_width-1)
-        xy[:, 1] = np.clip(xy[:, 1], 0, coarse_height-1)
-        zi = np.clip(((ground[:, 2]+options.ground_band)/bin_width).astype(np.int64), 0, bins-1)
-        np.add.at(hist, (zi, xy[:, 1], xy[:, 0]), 1)
-        np.add.at(height_sums, (zi, xy[:, 1], xy[:, 0]), ground[:, 2])
-    total = _neighbor_sum(hist.sum(axis=0, dtype=np.uint64))
-    required = np.floor(options.ground_quantile * total).astype(np.uint64) + 1
-    cumulative = np.zeros_like(total)
-    elevation = np.full(total.shape, np.nan, dtype=np.float32)
-    for b in range(bins):
-        check()
-        bin_counts = _neighbor_sum(hist[b].astype(np.uint64))
-        cumulative += bin_counts
-        hit = (cumulative >= required) & np.isnan(elevation) & (total >= options.minimum_ground_points)
-        bin_heights = _neighbor_sum(height_sums[b])
-        elevation[hit] = bin_heights[hit] / bin_counts[hit]
-    del hist, height_sums
-    progress('地面高度统计完成，正在生成障碍与可通行栅格')
+    planes, accepted, blocked, scale, stats = ground_model(
+        path, options, origin, width, height, check, progress)
+    step = scale*resolution
+    progress('按局部坡面计算障碍高度与可通行栅格')
     free = np.zeros((height, width), dtype=bool)
     hits = np.zeros((height, width), dtype=np.uint32)
     for points in iter_pcd_xyzi(path):
         check()
+        if options.ceiling_z is not None:
+            points = points[points[:, 2] <= options.ceiling_z]
         xy = np.floor((points[:, :2]-origin) / resolution).astype(np.int64)
         # Float32 PCD rounding at an exact grid border can move a point by a
         # fraction of a micrometre. The original bounds were checked above.
         xy[:, 0] = np.clip(xy[:, 0], 0, width-1)
         xy[:, 1] = np.clip(xy[:, 1], 0, height-1)
         cx, cy = xy[:, 0]//scale, xy[:, 1]//scale
-        ground = elevation[cy, cx]
-        known = np.isfinite(ground)
-        relative = points[:, 2] - np.where(known, ground, 0.)
-        ground_hits = known & (np.abs(relative) <= options.ground_tolerance)
+        plane = planes[cy, cx]
+        local = points[:, :2] - (origin+np.column_stack([cx+.5, cy+.5])*step)
+        ground = plane[:, 0]+plane[:, 1]*local[:, 0]+plane[:, 2]*local[:, 1]
+        relative = points[:, 2]-ground
+        ground_hits = accepted[cy, cx] & (np.abs(relative) <= options.ground_tolerance)
         free[xy[ground_hits, 1], xy[ground_hits, 0]] = True
         obstacles = (relative >= options.min_obstacle_height) & (relative <= options.max_obstacle_height)
         np.add.at(hits, (xy[obstacles, 1], xy[obstacles, 0]), 1)
-    # Height discontinuities block platform edges even where the raised surface
-    # itself becomes a locally flat ground estimate.
-    edges = np.zeros(elevation.shape, dtype=bool)
-    for axis in [0, 1]:
-        difference = np.abs(np.diff(elevation, axis=axis)) > options.max_step_height
-        if axis == 0:
-            edges[:-1] |= difference
-            edges[1:] |= difference
-        else:
-            edges[:, :-1] |= difference
-            edges[:, 1:] |= difference
-    occupied = (hits >= options.minimum_obstacle_points)
-    occupied |= np.repeat(np.repeat(edges, scale, axis=0), scale, axis=1)[:height, :width]
+    occupied = (hits >= options.minimum_obstacle_points) | blocked
     free &= ~occupied
     radius = math.floor(options.ground_fill_radius / resolution + 1e-9)
     if radius:
@@ -378,9 +342,8 @@ def _rasterize(path, options, origin, width, height, check, progress):
     image = np.full((height, width), 205, dtype=np.uint8)
     image[free] = 254
     image[occupied] = 0
-    stats = {'occupied_cells': int(occupied.sum()), 'free_cells': int(((image == 254)).sum()),
-             'unknown_cells': int((image == 205).sum()), 'ground_cells': int(np.isfinite(elevation).sum()),
-             'effective_terrain_cell': resolution * scale}
+    stats.update(occupied_cells=int(occupied.sum()), free_cells=int((image == 254).sum()),
+                 unknown_cells=int((image == 205).sum()))
     if not stats['free_cells']:
         raise ValueError('没有可通行地面证据；请检查地面 Z、旋转角、地面范围和输入是否包含地面')
     # ROS cell (0,0) is bottom-left; PGM row 0 is top-left.
@@ -441,7 +404,7 @@ def export_navigation(source, output, options=None, robot_urdf=None, joint_posit
               'T_map_input': to_map.tolist(), 'T_map_pcd_runtime': np.eye(4).tolist(),
               'T_robot_base_body': robot_mount.tolist(),
               'T_pcd_input': to_file.tolist(), 'robot': robot,
-              'rasterizer': 'offline-neighborhood-ground-relative-height-v1',
+              'rasterizer': 'offline-connected-quantile-pca-terrain-v2',
               'warnings': ['二维图为单层地面投影；导出后检查地面、障碍与未知区域。',
                            'dev_new_urdf 默认持续局部重定位，仍需要合理初始位姿，不是全局位置搜索。',
                            '机器人 URDF/关节位置仅用于 TF 参考，禁止用安装外参再次旋转或平移完整地图。']}
@@ -509,7 +472,9 @@ def export_navigation(source, output, options=None, robot_urdf=None, joint_posit
                   'robot.urdf 仅用于机器人 TF 参考，安装角与关节角不参与整张地图坐标变换。\n\n'
                   'schema_version=1 的旧导出针对 main 分支，不能直接用在 dev_new_urdf。'
                   '请从原始 map.pcd 或旧包的 map_frame.pcd 重新导出，勿使用旧 scan.pcd 作为输入。\n\n'
-                  '自动地面估计只适用于单层近水平地面。请检查净空高度、低障碍、台阶和未知区域。'
+                  '自动基准估计适用于近水平起步地面；坡道推荐先拾取地面起点。二维地面沿连续坡面延伸，'
+                  '默认最大坡度 30°。天花板 Z 上限只影响二维图，三维点云保持完整。'
+                  '二维图仅表达单一行走层，请检查净空高度、低障碍、台阶和未知区域。'
                   '通道、禁行区和既有导航目标坐标需要按新地图重新标注。\n\n'
                   f'参考导航仓库：{NAV_REPOSITORY}/tree/{NAV_BRANCH}，检查提交 {NAV_COMMIT}\n\n'
                   '附带 TF 快照来源为该分支 lc_sentry2027.urdf 的实体与别名关节链（Apache-2.0），'
@@ -547,8 +512,14 @@ def main(argv=None):
     for name, default in defaults.items():
         if name == 'bounds':
             continue
+        helps = {'ground_z': '旋转后、平移前的基准地面 Z；留空自动估计近水平起点',
+                 'ground_band': '起点高度搜索容差 ±m，不限制坡道总高差',
+                 'ground_seed_x': '最终 map 坐标中的地面起点 X，须同时给 Y',
+                 'ground_seed_y': '最终 map 坐标中的地面起点 Y，须同时给 X',
+                 'ceiling_z': '最终 map 中的 Z 上限，只从二维处理中剔除其上方点；默认关闭',
+                 'max_slope_deg': '二维可通行地面最大坡度 / 度'}
         parser.add_argument('--'+name.replace('_', '-'), type=int if isinstance(default, int) else float,
-                            default=default, help='默认 '+str(default)+('（自动估计）' if name == 'ground_z' else ''))
+                            default=default, help=helps.get(name, '')+'；默认 '+str(default))
     args = parser.parse_args(argv)
     try:
         joints = {}

@@ -378,29 +378,45 @@ void MainWindow::exportNavigation() {
   auto *automatic=new QCheckBox("自动估计水平地面（单层场景）"); automatic->setChecked(!hasPicked); automatic->setObjectName("navigationAutoGround");
   auto *ground=number(-10000,10000,hasPicked?pickedPoint_[2].toDouble():0.); ground->setEnabled(hasPicked); ground->setObjectName("navigationGroundZ");
   auto *groundRow=new QHBoxLayout; groundRow->addWidget(ground,1); auto *usePick=button("使用已拾取地面", "navigationUsePickedGround"); groundRow->addWidget(usePick);
+  auto *seedPick=new QCheckBox("从已拾取点确定地面连通区域"); seedPick->setChecked(hasPicked); seedPick->setEnabled(hasPicked);
+  seedPick->setObjectName("navigationPickedSeed");
   usePick->setEnabled(hasPicked); usePick->setToolTip("先在三维地图地面上按住 Ctrl 并单击左键，之后再打开本窗口。修改地图旋转角后，可重新点击此按钮计算地面 Z。");
-  connect(source,&QLineEdit::textChanged,&dialog,[this,usePick,automatic](const QString &path){
+  connect(source,&QLineEdit::textChanged,&dialog,[this,usePick,automatic,seedPick](const QString &path){
     usePick->setEnabled(pickedPoint_.size()==3 && !pickedPcdPath_.isEmpty() && QFileInfo(pickedPcdPath_).canonicalFilePath()==QFileInfo(path).canonicalFilePath());
+    seedPick->setChecked(false); seedPick->setEnabled(false);
     automatic->setChecked(true);
   });
   connect(automatic,&QCheckBox::toggled,ground,[ground](bool value){ground->setEnabled(!value);});
+  connect(automatic,&QCheckBox::toggled,seedPick,[seedPick,usePick](bool value){seedPick->setEnabled(!value && usePick->isEnabled());});
   auto *band=number(.02,1,.3); auto *tolerance=number(.005,.5,.06); auto *minimum=number(.01,4,.1); auto *maximum=number(.02,5,.5);
   auto *fill=number(0,.5,.1); auto *step=number(.01,1,.1);
+  auto *slope=number(1,60,30,1,1); slope->setObjectName("navigationMaxSlope");
+  auto *quantile=number(0,.5,.2,.05,2); auto *terrainCell=number(.05,1,.2,.05,2);
+  auto *ceilingEnabled=new QCheckBox("按 Z 上限剔除天花板（仅二维）"); ceilingEnabled->setObjectName("navigationCeilingEnabled");
+  auto *ceiling=number(-10000,10000,3.,.1); ceiling->setEnabled(false); ceiling->setObjectName("navigationCeilingZ");
+  auto *ceilingRow=new QHBoxLayout; ceilingRow->addWidget(ceilingEnabled); ceilingRow->addWidget(ceiling,1);
+  connect(ceilingEnabled,&QCheckBox::toggled,ceiling,&QWidget::setEnabled);
+  ceiling->setToolTip("相对于基准地面归零后的 map Z。只剔除二维处理中的高处点，完整三维点云仍保留。上限须高于最高坡面加机器人净空；默认关闭。");
+  band->setToolTip("用于寻找接近基准 Z=0 的地面起点；坡道累计高差不受该范围限制。");
   form->addRow("输入完整 PCD",inputRow); form->addRow("新的导出目录",outputRow);
   form->addRow("二维分辨率 / m",resolution); form->addRow("地面基准",automatic);
-  form->addRow("旋转后地面 Z / m",groundRow); form->addRow("地面高度允许变化 ±m",band);
+  form->addRow("旋转后起点地面 Z / m",groundRow); form->addRow(seedPick);
+  form->addRow("起点高度搜索容差 ±m",band);
   form->addRow("地面测量容差 / m",tolerance);
+  form->addRow("局部地面分位数",quantile); form->addRow("地形单元尺寸 / m",terrainCell);
+  form->addRow("最大可通行坡度 / °",slope); form->addRow("天花板绝对 Z 上限 / m",ceilingRow);
   form->addRow("最小障碍高度 / m",minimum); form->addRow("机器人净空高度 / m",maximum);
   form->addRow("最大地面台阶 / m",step); form->addRow("地面补洞距离 / m",fill);
-  auto *note=new QLabel("推荐先在三维地面上 Ctrl＋左键拾取坐标，再打开本窗口。地面将平移到 Z=0；自动估计是候选建议，复杂场景需手动确认。补洞仅扩展邻近已观测地面，0 表示关闭。导出后检查二维预览。");
+  auto *note=new QLabel("推荐先在三维地面上 Ctrl＋左键拾取起点。起点归零后，局部分位数与法向估计沿连续坡面延伸；天花板和不连通桌面不作为可通行地面。天花板上限若启用，须留足最高坡面净空。补洞 0 表示关闭。导出后检查二维预览。");
   note->setWordWrap(true); note->setObjectName("muted"); form->addRow(note);
   auto *advanced=new QWidget; auto *coordinates=new QFormLayout(advanced); coordinates->setSpacing(12);
   auto *advancedScroll=new QScrollArea; advancedScroll->setWidgetResizable(true); advancedScroll->setWidget(advanced); advancedScroll->setFrameShape(QFrame::NoFrame); tabs->addTab(advancedScroll,"坐标与机器人");
   auto *roll=number(-180,180,0,.1,2); auto *pitch=number(-180,180,0,.1,2); auto *yaw=number(-180,180,0,.1,2);
-  connect(usePick,&QPushButton::clicked,&dialog,[this,roll,pitch,ground,automatic]{
+  connect(usePick,&QPushButton::clicked,&dialog,[this,roll,pitch,ground,automatic,seedPick]{
     const double r=roll->value()*std::acos(-1.)/180., p=pitch->value()*std::acos(-1.)/180.;
     ground->setValue(-std::sin(p)*pickedPoint_[0].toDouble()+std::cos(p)*std::sin(r)*pickedPoint_[1].toDouble()+std::cos(p)*std::cos(r)*pickedPoint_[2].toDouble());
     automatic->setChecked(false);
+    seedPick->setChecked(true);
   });
   auto *offsetX=number(-10000,10000,0); auto *offsetY=number(-10000,10000,0);
   auto *urdf=new QLineEdit; urdf->setPlaceholderText("留空使用 dev_new_urdf 的 lc_sentry2027 TF 参考快照");
@@ -431,12 +447,22 @@ void MainWindow::exportNavigation() {
   connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
   if (dialog.exec()!=QDialog::Accepted) return;
   QJsonObject options{{"resolution",resolution->value()},{"ground_band",band->value()},
-    {"ground_tolerance",tolerance->value()},
+    {"ground_tolerance",tolerance->value()},{"ground_quantile",quantile->value()},
+    {"terrain_cell",terrainCell->value()},{"max_slope_deg",slope->value()},
     {"min_obstacle_height",minimum->value()},{"max_obstacle_height",maximum->value()},
     {"ground_fill_radius",fill->value()},{"max_step_height",step->value()},
     {"roll_deg",roll->value()},{"pitch_deg",pitch->value()},{"yaw_deg",yaw->value()},
     {"offset_x",offsetX->value()},{"offset_y",offsetY->value()}};
   if (!automatic->isChecked()) options["ground_z"]=ground->value();
+  if (ceilingEnabled->isChecked()) options["ceiling_z"]=ceiling->value();
+  if (seedPick->isEnabled() && seedPick->isChecked()) {
+    const double r=roll->value()*std::acos(-1.)/180., p=pitch->value()*std::acos(-1.)/180., y=yaw->value()*std::acos(-1.)/180.;
+    const double px=pickedPoint_[0].toDouble(), py=pickedPoint_[1].toDouble(), pz=pickedPoint_[2].toDouble();
+    const double rx=std::cos(p)*px+std::sin(p)*std::sin(r)*py+std::sin(p)*std::cos(r)*pz;
+    const double ry=std::cos(r)*py-std::sin(r)*pz;
+    options["ground_seed_x"]=std::cos(y)*rx-std::sin(y)*ry+offsetX->value();
+    options["ground_seed_y"]=std::sin(y)*rx+std::cos(y)*ry+offsetY->value();
+  }
   QJsonObject params{{"pcd",source->text().trimmed()},{"output",output->text().trimmed()},{"options",options},
     {"robot_urdf",urdf->text().trimmed()},{"base_frame",baseFrame->text().trimmed()},{"lidar_frame",lidarFrame->text().trimmed()},
     {"joint_positions",QJsonDocument::fromJson(joints->text().toUtf8()).object()}};
@@ -449,11 +475,15 @@ void MainWindow::showNavigationResult(const QJsonObject &result) {
   dialog->setWindowTitle("导航地图已生成 · 二维预览"); dialog->resize(900,760);
   auto *layout=new QVBoxLayout(dialog);
   const auto stats=result["statistics"].toObject();
-  auto *summary=new QLabel(QString("%1 × %2  /  %3 m 每格\n可通行 %4 格 · 障碍 %5 格 · 未知 %6 格\n采用地面 Z = %7 m（%8）\n黑色：障碍　白色：可通行　灰色：未知")
+  auto *summary=new QLabel(QString("%1 × %2  /  %3 m 每格\n可通行 %4 格 · 障碍 %5 格 · 未知 %6 格\n起点基准 Z = %7 m（%8）\n黑色：障碍　白色：可通行　灰色：未知")
     .arg(result["width"].toInt()).arg(result["height"].toInt()).arg(result["options"].toObject()["resolution"].toDouble())
     .arg(stats["free_cells"].toInt()).arg(stats["occupied_cells"].toInt()).arg(stats["unknown_cells"].toInt())
     .arg(result["ground_z_after_rotation"].toDouble(),0,'f',3).arg(result["ground_was_estimated"].toBool()?"自动建议":"手动/三维拾取"));
   summary->setWordWrap(true); layout->addWidget(summary);
+  auto *terrainSummary=new QLabel(QString("坡度限制 %1° · 局部地面高程 %2 ～ %3 m · 未连通地形 %4 单元")
+    .arg(stats["max_slope_deg"].toDouble(),0,'f',1).arg(stats["ground_height_min"].toDouble(),0,'f',2)
+    .arg(stats["ground_height_max"].toDouble(),0,'f',2).arg(stats["disconnected_terrain_cells"].toInt()));
+  terrainSummary->setWordWrap(true); layout->addWidget(terrainSummary);
   const auto path=result["output"].toString();
   auto *image=new QLabel; image->setObjectName("navigationMapImage"); image->setAlignment(Qt::AlignCenter);
   const QPixmap pixmap(path+"/map.pgm");
@@ -546,6 +576,12 @@ void MainWindow::runSmokeTest(const QString &path) {
         if (!dialog) { showError("导航导出对话框未打开"); return; }
         auto *buttons=dialog->findChild<QDialogButtonBox*>("navigationExportButtons");
         if (!buttons) { showError("导航导出按钮未创建"); return; }
+        auto *slope=dialog->findChild<QDoubleSpinBox*>("navigationMaxSlope");
+        auto *ceiling=dialog->findChild<QCheckBox*>("navigationCeilingEnabled");
+        auto *seed=dialog->findChild<QCheckBox*>("navigationPickedSeed");
+        if (!slope || std::abs(slope->value()-30.)>.01 || !ceiling || ceiling->isChecked() || !seed || !seed->isChecked()) {
+          showError("坡度、天花板或地面起点设置未正确初始化"); return;
+        }
         dialog->grab().save(QFileInfo(smokePath_).absolutePath()+"/ui-navigation-options.png");
         buttons->button(QDialogButtonBox::Save)->click();
       });
@@ -553,6 +589,10 @@ void MainWindow::runSmokeTest(const QString &path) {
     } else if (smokeStage_==8 && !busy && navigationResult_["state"].toString()=="completed") {
       if (!findChild<QDialog*>("navigationMapPreview") || navigationResult_["statistics"].toObject()["free_cells"].toInt()<1) {
         showError("导航导出缺少二维预览或地面数据"); return;
+      }
+      const auto options=navigationResult_["options"].toObject();
+      if (options["max_slope_deg"].toDouble()!=30. || options["ground_seed_x"].isNull() || options["ground_seed_y"].isNull()) {
+        showError("地面起点与坡度设置未传递到导出后台"); return;
       }
       timer->stop(); smokePassed_=true; closing_=true;
       qInfo("UI smoke passed: live preview, save, replay, seek, PCD load, navigation export dialog and PGM preview"); client_->call("shutdown");

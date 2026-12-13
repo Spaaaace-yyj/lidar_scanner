@@ -30,6 +30,7 @@ flowchart TD
 | `replay.py` / `pcd.py` | 按时间索引重放、可取消定位、三种 PCD 读取、有界体素预览 |
 | `ipc.py` | JSON 行协议、单实例锁、0600 socket、最多 4 个客户端、有界发送队列 |
 | `navigation_export.py` | 无 ROS 的完整 PCD 读取、dev_new_urdf 三维/二维同帧导出、URDF 关节链参考、局部地形栅格及配套地图包 |
+| `terrain.py` | 有界低层 XY 采样、局部分位数、PCA 法向、30° 默认坡度约束、真实台阶检测与地面起点连通扩展；只服务二维投影 |
 
 导航导出由 `navigation.export` 提交单一后台任务，参数含 `pcd`、新目录 `output`、可选项目 `id`、`options`、`robot_urdf` 和 `joint_positions`。`status.navigation_progress` 显示进度，成功发送 `navigation.exported` 并更新项目产物索引；同一核心由 CLI 独立调用，不要求 ROS 运行。坐标、资源与失败边界见[导航导出详细设计](10_navigation_export.md)。
 

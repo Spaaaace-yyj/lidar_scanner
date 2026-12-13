@@ -33,6 +33,11 @@ def room():
     return np.vstack([floor, wall, overhead, marker])
 
 
+def terrain(height, length=8.):
+    x, y = np.meshgrid(np.arange(.025, length, .04), np.arange(-.975, 1., .04))
+    return np.column_stack([x.ravel(), y.ravel(), height(x, y).ravel(), np.full(x.size, 27.)])
+
+
 def read_image(output):
     meta = yaml.safe_load((output/'map.yaml').read_text())
     with (output/meta['image']).open('rb') as stream:
@@ -269,6 +274,131 @@ class NavigationExportTests(unittest.TestCase):
         self.export(options=replace(self.options, ground_fill_radius=.2))
         self.assertEqual(pixel(self.output, .81, .3), 0)
         self.assertEqual(pixel(self.output, .91, .3), 205)
+
+    def test_long_uphill_and_downhill_follow_local_plane_not_datum_height(self):
+        for sign in [1, -1]:
+            with self.subTest(sign=sign):
+                slope = sign*np.tan(np.deg2rad(28.))
+                points = terrain(lambda x, y: slope*np.clip(x-1., 0., 4.))
+                self.source.write_bytes(fixture_pcd(points))
+                target = self.root/('uphill' if sign == 1 else 'downhill')
+                result = export_navigation(self.source, target, replace(self.options, ground_seed_x=.5, ground_seed_y=0.))
+                self.assertGreater(result['statistics']['ground_height_max']-result['statistics']['ground_height_min'], 2.)
+                for x in [.425, 2.425, 4.425, 6.425]:
+                    self.assertEqual(pixel(target, x, .025), 254, f'slope became blocked at {x}')
+                # The whole world cloud keeps its actual ramp geometry.
+                native = np.concatenate(list(iter_pcd_xyzi(target/'scan.pcd')))
+                np.testing.assert_array_equal(native, points.astype('<f4'))
+
+    def test_obstacle_heights_are_relative_to_high_part_of_ramp(self):
+        slope = np.tan(np.deg2rad(25.))
+        points = terrain(lambda x, y: slope*np.maximum(x-1., 0.))
+        obstacle = np.array([[5.425, .025, slope*(5.425-1.)+.22, 111.]])
+        self.source.write_bytes(fixture_pcd(np.vstack([points, obstacle])))
+        self.export(options=replace(self.options, ground_seed_x=.5, ground_seed_y=0.))
+        self.assertEqual(pixel(self.output, 5.425, .025), 0)
+        self.assertEqual(pixel(self.output, 5.425, -.425), 254)
+
+    def test_diagonal_thirty_degree_ramp_with_noise_is_not_a_step(self):
+        slope = np.tan(np.deg2rad(29.5))/np.sqrt(2.)
+        points = terrain(lambda x, y: slope*(x+y))
+        points[:, 2] += np.random.default_rng(32).normal(0., .003, len(points))
+        self.source.write_bytes(fixture_pcd(points))
+        # The picked start is on the ramp, rather than a horizontal landing.
+        z0 = slope*.5
+        result = self.export(options=replace(self.options, ground_z=z0, ground_seed_x=.5, ground_seed_y=0.))
+        self.assertGreater(result['statistics']['ground_height_max'], 2.)
+        self.assertEqual(result['statistics']['step_terrain_cells'], 0)
+        for x, y in [(2.425, .025), (4.425, -.425), (6.425, .425)]:
+            self.assertEqual(pixel(self.output, x, y), 254)
+
+    def test_slope_limit_blocks_steep_surface_and_is_adjustable(self):
+        points = terrain(lambda x, y: np.tan(np.deg2rad(38.))*np.clip(x-1., 0., 4.))
+        self.source.write_bytes(fixture_pcd(points))
+        options = replace(self.options, ground_seed_x=.5, ground_seed_y=0.)
+        result = self.export(options=options)
+        self.assertGreater(result['statistics']['steep_terrain_cells'], 0)
+        self.assertEqual(pixel(self.output, 3.425, .025), 0)
+        target = self.root/'forty_degrees'
+        export_navigation(self.source, target, replace(options, max_slope_deg=40.))
+        self.assertEqual(pixel(target, 3.425, .025), 254)
+
+    def test_disconnected_dense_ceiling_never_becomes_free_ground(self):
+        points = terrain(lambda x, y: np.zeros_like(x))
+        floor = points[points[:, 0] < 4.]
+        ceiling = points.copy(); ceiling[:, 2] = 3.
+        self.source.write_bytes(fixture_pcd(np.vstack([floor, np.repeat(ceiling, 6, axis=0)])))
+        result = self.export(options=replace(self.options, ground_seed_x=.5, ground_seed_y=0.))
+        self.assertEqual(pixel(self.output, 2.425, .025), 254)
+        self.assertEqual(pixel(self.output, 6.425, .025), 205)
+        self.assertGreater(result['statistics']['disconnected_terrain_cells'], 0)
+
+    def test_step_inside_coarse_cell_does_not_make_a_tabletop_ramp(self):
+        # The jump deliberately falls inside, rather than on, a terrain cell.
+        points = terrain(lambda x, y: np.where(x >= 3., .18, 0.))
+        self.source.write_bytes(fixture_pcd(points))
+        result = self.export(options=replace(self.options, ground_seed_x=.5, ground_seed_y=0.))
+        self.assertEqual(pixel(self.output, 1.425, .025), 254)
+        self.assertNotEqual(pixel(self.output, 3.025, .025), 254)
+        self.assertEqual(pixel(self.output, 6.425, .025), 205)
+        self.assertGreater(result['statistics']['step_terrain_cells'], 0)
+
+    def test_unknown_gap_does_not_connect_an_isolated_horizontal_surface(self):
+        points = terrain(lambda x, y: np.zeros_like(x))
+        points = points[(points[:, 0] < 3.) | (points[:, 0] > 4.)]
+        self.source.write_bytes(fixture_pcd(points))
+        self.export(options=replace(self.options, ground_seed_x=.5, ground_seed_y=0.))
+        self.assertEqual(pixel(self.output, 1.425, .025), 254)
+        self.assertEqual(pixel(self.output, 3.425, .025), 205)
+        self.assertEqual(pixel(self.output, 6.425, .025), 205)
+
+    def test_ceiling_cut_is_in_final_map_z_and_never_deletes_3d_points(self):
+        points = room()
+        # Artificial return above the robot clearance: default preserves its 2D
+        # free floor, and a configured cut also removes the upper-only region.
+        points = np.vstack([points, [2.225, .025, 1.8, 99.]])
+        points[:, 2] -= 1.35
+        self.source.write_bytes(fixture_pcd(points))
+        result = self.export(options=replace(self.options, ground_z=-1.35, ceiling_z=1.))
+        native = np.concatenate(list(iter_pcd_xyzi(self.output/'scan.pcd')))
+        self.assertEqual(len(native), len(points))
+        self.assertTrue(np.any(native[:, 2] > 1.))
+        self.assertEqual(result['statistics']['ceiling_z_2d'], 1.)
+        self.assertEqual(pixel(self.output, -.6, -.6), 254)
+        self.assertEqual(pixel(self.output, 2.225, .025), 205)
+
+    def test_pick_coordinates_use_final_map_xy_after_rotation_and_offset(self):
+        points = terrain(lambda x, y: np.tan(np.deg2rad(25.))*np.clip(x-1., 0., 4.))
+        self.source.write_bytes(fixture_pcd(points))
+        result = self.export(options=replace(self.options, yaw_deg=90., offset_x=10., offset_y=-7.,
+                                            ground_seed_x=10., ground_seed_y=-6.5))
+        self.assertEqual(pixel(self.output, 9.975, -2.575), 254)
+        self.assertGreater(result['statistics']['ground_height_max'], 1.5)
+
+    def test_new_terrain_parameters_and_memory_limit_fail_explicitly(self):
+        for change in [{'max_slope_deg': 0.}, {'max_slope_deg': 65.}, {'ceiling_z': .2},
+                       {'ground_seed_x': 0.}, {'ground_seed_y': 0.}, {'ceiling_z': float('inf')}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                replace(self.options, **change).validate()
+        # A wide, mostly unobserved grid must be refused before terrain arrays
+        # are allocated, even when it fits the separate fine-pixel limit.
+        points = room(); points[-1, :2] = [60., 60.]
+        self.source.write_bytes(fixture_pcd(points))
+        with self.assertRaisesRegex(ValueError, '地形单元超过'):
+            self.export(options=replace(self.options, terrain_cell=.05))
+
+    def test_cancel_during_normals_and_region_growth_leaves_no_partial_clouds(self):
+        for marker in ['拟合局部地面法向', '沿连续坡面扩展']:
+            with self.subTest(stage=marker):
+                cancel = [False]
+                def progress(message):
+                    if marker in message:
+                        cancel[0] = True
+                target = self.root/str(len(list(self.root.iterdir())))
+                with self.assertRaisesRegex(RuntimeError, '取消'):
+                    export_navigation(self.source, target, self.options, progress=progress, cancelled=lambda: cancel[0])
+                self.assertFalse(list(target.glob('*.pcd')))
+                self.assertFalse(list(target.glob('.*.part')))
 
     def test_cli_can_convert_without_ros_and_paths_with_spaces(self):
         script = Path(__file__).resolve().parents[3]/'scripts/export_navigation.py'
