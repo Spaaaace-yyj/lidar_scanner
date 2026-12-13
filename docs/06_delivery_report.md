@@ -148,3 +148,25 @@ v0.1 首次交付的最后一笔提交仅补充本文、README 截图及来源�
 相较自动高度分布，新增近水平面/面积检查，避免大面积天花板压过小面积地面；无法确认低处地面时要求手动选择。PGM 未知值 205 配套 free_thresh=0.196，真实 map_server 已验证不会被误读为自由格。CLI 与 Qt 共用完整 PCD 分块读取核心，预览预算不影响三维导出点数，输入和已有结果目录不覆盖。
 
 本次未增加回环、点云密度/表面优化或导航全局初始化。当前导航 GICP 为局部匹配并在首次收敛后停止；任意出生点无初值定位不在本次交付中。默认机器人外参按模型关节零位计算，实际 TF 不同必须重新导入实际 URDF/关节位置并导出。完整操作与坐标推导见 [导航导出说明](10_navigation_export.md)。
+
+### dev_new_urdf 导航适配修正 · 2026-12-13
+
+甲方指定参考分支为 dev_new_urdf，检查基线 [`83824fc`](https://github.com/LC-RoboMaster/LCRM_Navigation/tree/83824fccd82cd0318e0c1d0cd286a5fb1fa609d4)。本节取代上一节早期 main 适配。扫描仪运行时代码 [`ebf3af0`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/ebf3af027e4976946354b66eefb8df89551205b4)，[完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49083948215)，[验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49083948215/artifacts/16664005480)。导航仓库未修改。
+
+修正依据：该分支的 small_gicp 原样加载 map 坐标 PCD，不再应用安装外参。scan.pcd、map_frame.pcd 和二维图现在直接同帧；两份 PCD 内容完全相同。机器人模型换为 lc_sentry2027，Point-LIO body 参考为 mid360_imu，原始雷达仍为 front_mid360；URDF/关节角仅用于机器人 TF 参考，不作用于整张世界地图。附带 TF 子集已与完整原始 URDF 在三个 yaw 角、三个相关坐标系下逐项比对一致。
+
+| 验证 | 结果 |
+| --- | --- |
+| Ubuntu 22.04 / Humble 工作空间 | 5 个包全部构建通过 |
+| 后台自动测试 | 89 项全部通过，无跳过；其中 18 项导航回归 |
+| Conda / Python ABI 构建回归 | 7 项通过 |
+| Qt / VTK 流程 | 原有扫描、保存、回放、时间定位、PCD 加载，以及地面拾取、导航导出、二维预览通过 |
+| 实际 Point-LIO / MCAP、DUFOMap 既有链路 | 通过 |
+| lc_sentry2027 TF | 实际 robot_state_publisher 按非零 yaw 产生 mid360_imu 参考 TF，与报告一致；该非平凡安装变换不用于地图 |
+| PCL 的 map 点云直接加载 | 3,200 个点原样读取，与查看副本坐标差为 0；这是文件/坐标一致性检查，不是测量精度 |
+| Nav2 map_server | 原点、轴向、全部 free / occupied / unknown 格数与二维导出一致 |
+| 实际机器人定位 | 仍需用现场地图、正确 TF/关节反馈与合理初值验证 |
+
+报告升级为 schema_version=2、lcrm-dev_new_urdf-map-v2。旧记录标为需要重新导出，误选旧 main 的 scan.pcd 作为输入时拒绝处理；可从原始 map.pcd、清理后的地图或旧包 map_frame.pcd 重新导出，不需要重新采集。启动脚本明确选择 lc_sentry2027，并检查当前导航环境存在该模型配置。
+
+该分支默认每 0.5 s 持续局部 GICP，首次收敛后继续更新，也支持 initialpose 更新初值；不是无初值全局检索。所有操作、坐标关系和迁移步骤见[导航导出说明](10_navigation_export.md)。
