@@ -170,3 +170,22 @@ v0.1 首次交付的最后一笔提交仅补充本文、README 截图及来源�
 报告升级为 schema_version=2、lcrm-dev_new_urdf-map-v2。旧记录标为需要重新导出，误选旧 main 的 scan.pcd 作为输入时拒绝处理；可从原始 map.pcd、清理后的地图或旧包 map_frame.pcd 重新导出，不需要重新采集。启动脚本明确选择 lc_sentry2027，并检查当前导航环境存在该模型配置。
 
 该分支默认每 0.5 s 持续局部 GICP，首次收敛后继续更新，也支持 initialpose 更新初值；不是无初值全局检索。所有操作、坐标关系和迁移步骤见[导航导出说明](10_navigation_export.md)。
+
+### 连续坡道地面提取 · 2026-12-13
+
+甲方确认最大坡度默认 30°。运行时代码 [`fc8abbf`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/fc8abbf7c0cfd602e49be72f722b5e3a8b516782) 将原全局 ±0.3 m 候选带替换为低层 XY 采样、局部分位数、PCA 法向与地面起点连通扩展；ground_band 改为起点高度搜索容差。连续坡道的累计高差不再受该参数限制，细栅格真实台阶检测避免把台阶平滑成假坡道。随后 [`f1d2ee8`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/f1d2ee8cacefef406e9c4722ac2f715f8d65dbee) 补充最高坡面净空校验：天花板上限不足时拒绝导出，避免误删坡顶低矮障碍。
+
+Qt 新增坡度、分位数、地形尺寸、从已拾取点扩展和可选的天花板绝对 Z 上限。结果窗口显示地面高程范围与未连通地形数。所有二维筛选只影响 PGM/YAML；scan.pcd 与 map_frame.pcd 仍保持一致的完整三维结构与 map 坐标。导航仓库及手机 APK 未改，旧扫描项目可直接重新导出。
+
+| 验证 | 结果 |
+| --- | --- |
+| 当前执行环境后台测试 | 101 项中 100 项通过，1 项因 Unix socket 权限跳过；其中导航导出 30 项通过 |
+| 系统 Python 构建环境隔离 | 7 项通过 |
+| Qt/VTK 本地编译 | 通过 |
+| 合成大地图资源检查 | 200 万点、50×50 m、7.5 m 累计高差，约 4.25 s；测试进程峰值 RSS 212.9 MiB，含输入生成。非目标硬件性能承诺 |
+| Ubuntu 22.04 / Humble 集成 | [最终 CI](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49111658811) 全部通过：5 包构建、101 后台测试无跳过、7 项构建环境隔离、Qt 扫描/保存/回放/导出/PGM 预览、Point-LIO/MCAP、Nav2/PCL/TF；[最终验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49111658811/artifacts/16675142556) |
+| 实扫地图/实车 | 待甲方检查坡面、净空、低障碍与定位；30° 阈值不等同实车爬坡能力证明 |
+
+合成回归覆盖长上坡/下坡、带噪对角近 30° 坡面、38° 坡面阈值切换、高坡面障碍、密集天花板、单元内部台阶、独立桌面、未知间隔、二维剔除但三维保留、过低上限净空校验、坐标变换、内存限制与处理中取消。Humble 集成脚本增加真实 Nav2 对 28° 长坡、高处障碍和头顶回波的检查，并继续验证机器人 TF 参考和 PCL 原样加载。第一轮实际 map_server 已接纳的地面高程为 0–3.19 m，统计 6359 自由格、41 障碍格、4400 未知格，与生成 PGM 一致；[完整验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49111076346/artifacts/16674438594) 已人工核对 Qt 截图和验收 JSON。
+
+单层地图的语义边界、参数与使用方法见[导航导出说明](10_navigation_export.md)。PGM 只保存 XY 占据状态，不保存坡面高程/法向；真实三维坡面仍在 GICP PCD 中。
