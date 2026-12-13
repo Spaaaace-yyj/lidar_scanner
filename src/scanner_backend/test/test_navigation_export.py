@@ -375,6 +375,16 @@ class NavigationExportTests(unittest.TestCase):
         self.assertEqual(pixel(self.output, 9.975, -2.575), 254)
         self.assertGreater(result['statistics']['ground_height_max'], 1.5)
 
+    def test_global_ceiling_cut_must_leave_clearance_above_highest_accepted_ramp(self):
+        points = terrain(lambda x, y: np.tan(np.deg2rad(25.))*np.clip(x-1., 0., 4.))
+        self.source.write_bytes(fixture_pcd(points))
+        before = self.source.read_bytes()
+        with self.assertRaisesRegex(ValueError, '最高坡面净空'):
+            self.export(options=replace(self.options, ground_seed_x=.5, ground_seed_y=0., ceiling_z=1.))
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(list(self.output.glob('*.pcd')), [])
+        self.assertEqual(json.loads((self.output/'navigation_export.json').read_text())['state'], 'failed')
+
     def test_new_terrain_parameters_and_memory_limit_fail_explicitly(self):
         for change in [{'max_slope_deg': 0.}, {'max_slope_deg': 65.}, {'ceiling_z': .2},
                        {'ground_seed_x': 0.}, {'ground_seed_y': 0.}, {'ceiling_z': float('inf')}]:

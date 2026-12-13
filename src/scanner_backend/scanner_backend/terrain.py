@@ -257,6 +257,14 @@ def ground_model(path, options, origin, width, height, check, progress):
         if visited % 4096 == 0:
             check()
     accepted = accepted.reshape(counts.shape)
+    if options.ceiling_z is not None:
+        # A global crop must never hide an overhang within robot clearance on
+        # the high part of a ramp. Include cell corners, not only its centre.
+        top = planes[:, :, 0]+step/2*(np.abs(planes[:, :, 1])+np.abs(planes[:, :, 2]))
+        required_ceiling = float(top[accepted].max())+options.max_obstacle_height
+        if options.ceiling_z+1e-6 < required_ceiling:
+            raise ValueError(f'天花板 Z 上限未留足最高坡面净空；至少需 {required_ceiling:.3f} m，'
+                             '请提高上限或关闭二维天花板过滤')
     # Borrow a neighbouring accepted plane for obstacle heights, but this never
     # supplies free evidence outside the accepted ground component.
     reference = planes.copy()
