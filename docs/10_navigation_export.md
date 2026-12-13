@@ -145,3 +145,6 @@ cd ~/Code/HBUT2025_rm_vision/lidar_scanner
 source install/setup.bash
 ROS_DOMAIN_ID=80 /usr/bin/python3 scripts/test_navigation_ros.py
 ```
+
+
+最终运行时代码基线为 [`8532201`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/85322012e409f5a8990a152ea45bf59c6a7720db)。[完整 CI 已通过](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299)：87 项后台测试、Qt 地面拾取/导出/预览、既有 Point-LIO/MCAP 流程及真实机器人 TF、PCL、Nav2 map_server 检查。[验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299/artifacts/16662097710)含界面截图、导航地图和验收报告。详见[交付记录](06_delivery_report.md)。

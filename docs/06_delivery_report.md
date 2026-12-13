@@ -123,3 +123,26 @@ v0.1 首次交付的最后一笔提交仅补充本文、README 截图及来源�
 [完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/48569897009)：31 项后台测试、7 项构建环境回归、完整工作空间构建、Qt 操作流程、真实 Point-LIO / MCAP 合成输入链路均通过。新增测试实际启动一个返回码 2 的录包替身，确认原始错误显示到项目清单、当前项目结束保存、算法进程未启动，以及录包命令不包含 --node-name。
 
 截图中的退出码 2 本身不能证明 MCAP 插件缺失；应以 recorder.log 中的参数或插件错误为依据，按部署文档补齐依赖并新建项目重试。
+
+
+### 机器人导航地图导出 · 2026-12-13
+
+运行时代码验证基线：[`8532201`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/85322012e409f5a8990a152ea45bf59c6a7720db)。[完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299)，[验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299/artifacts/16662097710)。
+
+新增 Qt 导航地图导出、Ctrl＋左键三维地面拾取、地面/净空/地图旋转设置、PGM 预览；输出兼容当前 LCRM 的 scan.pcd、最终 map_frame.pcd、PGM/YAML、变换和机器人 TF 快照、启动脚本。采用导航实际 lc2025_sentry_robot 的关节链，兼容 GICP 加载时再次应用安装外参的行为。只修改扫描仪仓库，导航基线仍为 cb60df3，手机 APK 无需更新。
+
+| 验证 | 结果 |
+| --- | --- |
+| Ubuntu 22.04 / Humble 完整构建 | 通过 |
+| 后台自动测试 | 87 项全部通过，含 16 项导航导出回归 |
+| 构建环境回归 | 7 项通过；Conda 隔离及旧 Python ABI 检查保留 |
+| Qt / VTK 实际流程 | 扫描、保存、回放、定位、PCD 加载、Ctrl＋左键地面拾取、导出窗口和 PGM 预览均通过 |
+| 实际 Point-LIO / MCAP 与 DUFOMap 既有链路 | 通过 |
+| 实际机器人 TF | Humble robot_state_publisher 按倾斜安装 URDF 与零位关节生成 TF，与导出矩阵一致 |
+| 实际 PCL 加载与外参补偿 | 3,200 个合成点完整加载，应用实际 TF 后与 map_frame.pcd 最大坐标差 3.57628e-7 m；这是数值一致性检查，不是测量精度 |
+| 实际 Nav2 map_server | PGM/YAML 原点、轴向、分辨率和全部 free/occupied/unknown 格数均与导出一致 |
+| MID360 实际地图与机器人导航 | 待使用用户地图现场验证地面基准、关节位置、三维/二维叠加、合理初值下的定位和可通行性 |
+
+相较自动高度分布，新增近水平面/面积检查，避免大面积天花板压过小面积地面；无法确认低处地面时要求手动选择。PGM 未知值 205 配套 free_thresh=0.196，真实 map_server 已验证不会被误读为自由格。CLI 与 Qt 共用完整 PCD 分块读取核心，预览预算不影响三维导出点数，输入和已有结果目录不覆盖。
+
+本次未增加回环、点云密度/表面优化或导航全局初始化。当前导航 GICP 为局部匹配并在首次收敛后停止；任意出生点无初值定位不在本次交付中。默认机器人外参按模型关节零位计算，实际 TF 不同必须重新导入实际 URDF/关节位置并导出。完整操作与坐标推导见 [导航导出说明](10_navigation_export.md)。
