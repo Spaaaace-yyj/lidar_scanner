@@ -45,12 +45,15 @@ class MainWindow : public QMainWindow {
   QPushButton *replay_, *play_, *openPcd_, *exportNavigation_;
   QLabel *connection_, *phase_, *projectTitle_, *projectInfo_, *banner_;
   QLabel *lidarRate_, *imuRate_, *points_, *duration_, *disk_, *timeline_;
+  QLabel *pickedPointLabel_;
   QSlider *slider_;
   QPlainTextEdit *logs_;
   QJsonObject status_, project_, settings_;
   QJsonArray projectList_;
   QJsonObject replayState_;
   QJsonObject navigationResult_;
+  QJsonArray pickedPoint_;
+  QString currentPcdPath_, pickedPcdPath_;
   bool demo_, closing_ = false, smoke_ = false, pcdLoaded_ = false, smokePassed_ = false;
   QString smokePath_, smokeProject_;
   int smokeStage_ = 0;

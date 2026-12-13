@@ -3,6 +3,7 @@
 #include <QVBoxLayout>
 #include <QtEndian>
 #include <QColor>
+#include <QMouseEvent>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <vtkMatrix4x4.h>
 #include <vtkOrientationMarkerWidget.h>
 #include <vtkPointData.h>
+#include <vtkPointPicker.h>
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
 #include <vtkPolyDataMapper.h>
@@ -28,6 +30,7 @@ CloudView::CloudView(QWidget *parent) : QWidget(parent) {
   layout->setContentsMargins(0, 0, 0, 0);
   widget_ = new QVTKOpenGLNativeWidget(this);
   widget_->setObjectName("pointCloudViewport");
+  widget_->installEventFilter(this);
   layout->addWidget(widget_);
   window_ = vtkSmartPointer<vtkGenericOpenGLRenderWindow>::New();
   renderer_ = vtkSmartPointer<vtkRenderer>::New();
@@ -85,6 +88,23 @@ CloudView::CloudView(QWidget *parent) : QWidget(parent) {
   orientation_->SetEnabled(1); orientation_->InteractiveOff();
   auto *camera = renderer_->GetActiveCamera();
   camera->SetPosition(9, -11, 9); camera->SetFocalPoint(0, 0, 0); camera->SetViewUp(0, 0, 1);
+}
+
+bool CloudView::eventFilter(QObject *object, QEvent *event) {
+  if (object==widget_ && event->type()==QEvent::MouseButtonPress) {
+    auto *mouse=static_cast<QMouseEvent*>(event);
+    if (mouse->button()==Qt::LeftButton && mouse->modifiers().testFlag(Qt::ControlModifier)) {
+      auto picker=vtkSmartPointer<vtkPointPicker>::New();
+      picker->PickFromListOn(); picker->AddPickList(actor_); picker->SetTolerance(.015);
+      const double ratio=widget_->devicePixelRatioF();
+      if (picker->Pick(mouse->localPos().x()*ratio,window_->GetSize()[1]-1-mouse->localPos().y()*ratio,0,renderer_) && picker->GetPointId()>=0) {
+        double point[3]; cloud_->GetPoint(picker->GetPointId(),point);
+        emit pointPicked(QJsonArray{point[0],point[1],point[2]});
+      }
+      return true;
+    }
+  }
+  return QWidget::eventFilter(object,event);
 }
 
 void CloudView::setCloud(const QByteArray &binary) {

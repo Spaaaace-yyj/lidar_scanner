@@ -25,6 +25,7 @@
 #include <QMenu>
 #include <QMap>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPixmap>
 #include <QPushButton>
@@ -202,10 +203,15 @@ void MainWindow::buildUi() {
   duration_=metricCard(metrics,"采集时间"); disk_=metricCard(metrics,"可用存储 / GiB"); body->addLayout(metrics);
   auto *viewControls = new QHBoxLayout;
   phase_=new QLabel("待机"); phase_->setObjectName("muted"); viewControls->addWidget(phase_); viewControls->addStretch();
+  pickedPointLabel_=new QLabel("Ctrl＋左键：拾取地面坐标"); pickedPointLabel_->setObjectName("muted"); viewControls->addWidget(pickedPointLabel_);
   auto *follow = new QCheckBox("跟随里程计"); follow->setChecked(true); viewControls->addWidget(follow);
   auto *colors = new QComboBox; colors->addItems({"高度着色","强度着色","单色"}); viewControls->addWidget(colors);
   auto *fit=button("适应地图","fitMap"); auto *top=button("俯视","topView"); viewControls->addWidget(fit); viewControls->addWidget(top); body->addLayout(viewControls);
   view_=new CloudView; body->addWidget(view_,1);
+  connect(view_,&CloudView::pointPicked,this,[this](const QJsonArray &point){
+    pickedPoint_=point; pickedPcdPath_=currentPcdPath_;
+    pickedPointLabel_->setText(QString("拾取 X %1  Y %2  Z %3 m").arg(point[0].toDouble(),0,'f',3).arg(point[1].toDouble(),0,'f',3).arg(point[2].toDouble(),0,'f',3));
+  });
   connect(follow,&QCheckBox::toggled,view_,&CloudView::setFollow);
   connect(colors,qOverload<int>(&QComboBox::currentIndexChanged),view_,&CloudView::setColorMode);
   connect(fit,&QPushButton::clicked,view_,&CloudView::fitMap); connect(top,&QPushButton::clicked,view_,&CloudView::topView);
@@ -244,13 +250,16 @@ void MainWindow::handleEvent(const QString &event,const QJsonValue &data) {
   else if (event=="project") updateProject(object);
   else if (event=="cloud") view_->setCloud(QByteArray::fromBase64(object["xyzi"].toString().toLatin1()));
   else if (event=="pose") view_->setPose(object["pose"].toArray());
-  else if (event=="view.reset") view_->resetScene();
+  else if (event=="view.reset") {
+    view_->resetScene(); pickedPoint_={}; currentPcdPath_.clear(); pickedPcdPath_.clear(); pickedPointLabel_->setText("Ctrl＋左键：拾取地面坐标");
+  }
   else if (event=="error") showError(object["message"].toString());
   else if (event=="log") logs_->appendPlainText(object["time"].toString()+" ["+object["source"].toString()+"] "+object["text"].toString());
   else if (event=="exported") { banner_->setText("工程已导出到："+object["path"].toString()); banner_->show(); }
   else if (event=="navigation.exported") { navigationResult_=object; showNavigationResult(object); }
   else if (event=="pcd.loaded") {
     pcdLoaded_=true;
+    currentPcdPath_=object["path"].toString();
     projectInfo_->setText(QString("%1  ·  总点数 %2  ·  预览 %3 点").arg(object["path"].toString())
                          .arg(object["total_points"].toDouble(),0,'f',0).arg(object["preview_points"].toInt()));
     view_->fitMap();
@@ -365,22 +374,34 @@ void MainWindow::exportNavigation() {
     auto *spin=new QDoubleSpinBox; spin->setRange(low,high); spin->setDecimals(decimals); spin->setSingleStep(step); spin->setValue(value); return spin;
   };
   auto *resolution=number(.01,.5,.05); resolution->setObjectName("navigationResolution");
-  auto *automatic=new QCheckBox("自动估计水平地面（单层场景）"); automatic->setChecked(true); automatic->setObjectName("navigationAutoGround");
-  auto *ground=number(-10000,10000,0); ground->setEnabled(false); ground->setObjectName("navigationGroundZ");
+  const bool hasPicked=pickedPoint_.size()==3 && !pickedPcdPath_.isEmpty() && QFileInfo(pickedPcdPath_).canonicalFilePath()==QFileInfo(source->text()).canonicalFilePath();
+  auto *automatic=new QCheckBox("自动估计水平地面（单层场景）"); automatic->setChecked(!hasPicked); automatic->setObjectName("navigationAutoGround");
+  auto *ground=number(-10000,10000,hasPicked?pickedPoint_[2].toDouble():0.); ground->setEnabled(hasPicked); ground->setObjectName("navigationGroundZ");
+  auto *groundRow=new QHBoxLayout; groundRow->addWidget(ground,1); auto *usePick=button("使用已拾取地面", "navigationUsePickedGround"); groundRow->addWidget(usePick);
+  usePick->setEnabled(hasPicked); usePick->setToolTip("先在三维地图地面上按住 Ctrl 并单击左键，之后再打开本窗口。修改地图旋转角后，可重新点击此按钮计算地面 Z。");
+  connect(source,&QLineEdit::textChanged,&dialog,[this,usePick,automatic](const QString &path){
+    usePick->setEnabled(pickedPoint_.size()==3 && !pickedPcdPath_.isEmpty() && QFileInfo(pickedPcdPath_).canonicalFilePath()==QFileInfo(path).canonicalFilePath());
+    automatic->setChecked(true);
+  });
   connect(automatic,&QCheckBox::toggled,ground,[ground](bool value){ground->setEnabled(!value);});
   auto *band=number(.02,1,.3); auto *tolerance=number(.005,.5,.06); auto *minimum=number(.01,4,.1); auto *maximum=number(.02,5,.5);
   auto *fill=number(0,.5,.1); auto *step=number(.01,1,.1);
   form->addRow("输入完整 PCD",inputRow); form->addRow("新的导出目录",outputRow);
   form->addRow("二维分辨率 / m",resolution); form->addRow("地面基准",automatic);
-  form->addRow("旋转后地面 Z / m",ground); form->addRow("地面高度允许变化 ±m",band);
+  form->addRow("旋转后地面 Z / m",groundRow); form->addRow("地面高度允许变化 ±m",band);
   form->addRow("地面测量容差 / m",tolerance);
   form->addRow("最小障碍高度 / m",minimum); form->addRow("机器人净空高度 / m",maximum);
   form->addRow("最大地面台阶 / m",step); form->addRow("地面补洞距离 / m",fill);
-  auto *note=new QLabel("地面会平移到 Z=0；障碍高度相对局部地面计算。补洞仅扩展邻近已观测地面，0 表示关闭。多层、坡道和复杂地形应手动确认地面与高度范围，导出后检查二维预览。");
+  auto *note=new QLabel("推荐先在三维地面上 Ctrl＋左键拾取坐标，再打开本窗口。地面将平移到 Z=0；自动估计是候选建议，复杂场景需手动确认。补洞仅扩展邻近已观测地面，0 表示关闭。导出后检查二维预览。");
   note->setWordWrap(true); note->setObjectName("muted"); form->addRow(note);
   auto *advanced=new QWidget; auto *coordinates=new QFormLayout(advanced); coordinates->setSpacing(12);
   auto *advancedScroll=new QScrollArea; advancedScroll->setWidgetResizable(true); advancedScroll->setWidget(advanced); advancedScroll->setFrameShape(QFrame::NoFrame); tabs->addTab(advancedScroll,"坐标与机器人");
   auto *roll=number(-180,180,0,.1,2); auto *pitch=number(-180,180,0,.1,2); auto *yaw=number(-180,180,0,.1,2);
+  connect(usePick,&QPushButton::clicked,&dialog,[this,roll,pitch,ground,automatic]{
+    const double r=roll->value()*std::acos(-1.)/180., p=pitch->value()*std::acos(-1.)/180.;
+    ground->setValue(-std::sin(p)*pickedPoint_[0].toDouble()+std::cos(p)*std::sin(r)*pickedPoint_[1].toDouble()+std::cos(p)*std::cos(r)*pickedPoint_[2].toDouble());
+    automatic->setChecked(false);
+  });
   auto *offsetX=number(-10000,10000,0); auto *offsetY=number(-10000,10000,0);
   auto *urdf=new QLineEdit; urdf->setPlaceholderText("留空使用随软件附带的 LCRM 实车 TF 快照");
   auto *urdfRow=new QHBoxLayout; urdfRow->addWidget(urdf,1); auto *browseUrdf=button("选择 URDF", "navigationBrowseUrdf"); urdfRow->addWidget(browseUrdf);
@@ -427,9 +448,10 @@ void MainWindow::showNavigationResult(const QJsonObject &result) {
   dialog->setWindowTitle("导航地图已生成 · 二维预览"); dialog->resize(900,760);
   auto *layout=new QVBoxLayout(dialog);
   const auto stats=result["statistics"].toObject();
-  auto *summary=new QLabel(QString("%1 × %2  /  %3 m 每格\n可通行 %4 格 · 障碍 %5 格 · 未知 %6 格\n黑色：障碍　白色：可通行　灰色：未知")
+  auto *summary=new QLabel(QString("%1 × %2  /  %3 m 每格\n可通行 %4 格 · 障碍 %5 格 · 未知 %6 格\n采用地面 Z = %7 m（%8）\n黑色：障碍　白色：可通行　灰色：未知")
     .arg(result["width"].toInt()).arg(result["height"].toInt()).arg(result["options"].toObject()["resolution"].toDouble())
-    .arg(stats["free_cells"].toInt()).arg(stats["occupied_cells"].toInt()).arg(stats["unknown_cells"].toInt()));
+    .arg(stats["free_cells"].toInt()).arg(stats["occupied_cells"].toInt()).arg(stats["unknown_cells"].toInt())
+    .arg(result["ground_z_after_rotation"].toDouble(),0,'f',3).arg(result["ground_was_estimated"].toBool()?"自动建议":"手动/三维拾取"));
   summary->setWordWrap(true); layout->addWidget(summary);
   const auto path=result["output"].toString();
   auto *image=new QLabel; image->setObjectName("navigationMapImage"); image->setAlignment(Qt::AlignCenter);
@@ -511,6 +533,12 @@ void MainWindow::runSmokeTest(const QString &path) {
       client_->call("pcd.open",{{"path",project_["path"].toString()+"/map.pcd"}});
     } else if (smokeStage_==7 && pcdLoaded_ && !busy && state=="viewing") {
       smokeStage_=8;
+      view_->topView();
+      auto *viewport=view_->findChild<QWidget*>("pointCloudViewport");
+      if (!viewport) { showError("点云视图不存在"); return; }
+      QMouseEvent click(QEvent::MouseButtonPress,QPointF(viewport->rect().center()),Qt::LeftButton,Qt::LeftButton,Qt::ControlModifier);
+      QApplication::sendEvent(viewport,&click);
+      if (pickedPoint_.size()!=3 || std::abs(pickedPoint_[2].toDouble())>.05) { showError("三维地面拾取未获得地面坐标"); return; }
       QTimer::singleShot(0,this,[this] {
         auto *dialog=findChild<QDialog*>("navigationExportDialog");
         if (!dialog) { showError("导航导出对话框未打开"); return; }

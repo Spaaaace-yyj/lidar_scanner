@@ -7,7 +7,6 @@ rosbag or external robot is needed. Evidence remains in /tmp for CI upload.
 import json
 import os
 from pathlib import Path
-import shlex
 import signal
 import subprocess
 import sys
@@ -29,6 +28,7 @@ def main():
     from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
     from sensor_msgs.msg import JointState
     from tf2_ros import Buffer, TransformListener
+    from ament_index_python.packages import get_package_share_directory
 
     root = Path('/tmp/scanner-navigation-acceptance')/uuid.uuid4().hex[:8]
     root.mkdir(parents=True)
@@ -42,16 +42,20 @@ def main():
     # Also resolve the shipped snapshot so missing installed data fails CI.
     default_urdf = default_robot_urdf()
     assert default_urdf.is_file()
+    installed_config=Path(get_package_share_directory('scanner_backend'))/'config'
+    assert (installed_config/'lcrm_navigation.urdf').is_file()
+    assert (installed_config/'LCRM_Navigation-LICENSE.txt').is_file()
     robot = root/'tilted_robot.urdf'
     robot.write_text(default_urdf.read_text().replace('xyz="-0.2 0.1 0.44" rpy="0 0 0"',
                                                    'xyz="-0.2 0.1 0.44" rpy="0.1 0.3 -0.2"'))
     report = export_navigation(source, root/'bundle', NavigationOptions(ground_z=-1.25, yaw_deg=90.,
                                offset_x=2., offset_y=-3., ground_fill_radius=0.), robot, progress=print)
     # Compile against actual Humble/PCL instead of reimplementing its PCD IO.
-    flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'pcl_io', 'pcl_common'], text=True)
-    binary = root/'check_navigation_pcd'
-    subprocess.run(['c++', '-std=c++17', '-O2', str(Path(__file__).with_name('check_navigation_pcd.cpp')),
-                    '-o', str(binary), *shlex.split(flags)], check=True)
+    build = root/'pcl-check-build'
+    subprocess.run(['cmake', '-S', str(Path(__file__).with_name('navigation_pcd_check')), '-B', str(build),
+                    '-DCMAKE_BUILD_TYPE=Release'], check=True)
+    subprocess.run(['cmake', '--build', str(build), '--parallel', '1'], check=True)
+    binary = build/'check_navigation_pcd'
     parameters = root/'robot_parameters.json'
     parameters.write_text(json.dumps({'navigation_export_robot': {'ros__parameters': {'robot_description': robot.read_text()}}}))
     processes, streams = [], []

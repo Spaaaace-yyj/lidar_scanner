@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(navigation_pcd_check LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(PCL REQUIRED COMPONENTS common io)
+add_executable(check_navigation_pcd ../check_navigation_pcd.cpp)
+target_include_directories(check_navigation_pcd SYSTEM PRIVATE ${PCL_INCLUDE_DIRS})
+target_link_libraries(check_navigation_pcd PRIVATE ${PCL_LIBRARIES})
+add_definitions(${PCL_DEFINITIONS})

@@ -133,6 +133,24 @@ class NavigationExportTests(unittest.TestCase):
         self.assertAlmostEqual(report['ground_z_after_rotation'], -1.35, places=5)
         self.assertTrue(report['ground_was_estimated'])
 
+    def test_small_floor_is_not_replaced_by_a_much_wider_ceiling(self):
+        x,y=np.meshgrid(np.arange(-.475,.5,.05),np.arange(-.475,.5,.05))
+        floor=np.column_stack([x.ravel(),y.ravel(),np.full(x.size,-1.2),np.ones(x.size)])
+        x,y=np.meshgrid(np.arange(-4.975,5.,.05),np.arange(-4.975,5.,.05))
+        ceiling=np.column_stack([x.ravel(),y.ravel(),np.full(x.size,1.8),np.ones(x.size)])
+        self.source.write_bytes(fixture_pcd(np.vstack([floor,ceiling])))
+        report=self.export(options=replace(self.options,ground_z=None))
+        self.assertAlmostEqual(report['ground_z_after_rotation'],-1.2,places=5)
+
+    def test_ceiling_and_vertical_walls_without_floor_require_manual_ground(self):
+        points=room()
+        walls=points[points[:,2]>.1]
+        x,y=np.meshgrid(np.arange(-1.8,1.8,.05),np.arange(-1.4,1.4,.05))
+        ceiling=np.column_stack([x.ravel(),y.ravel(),np.full(x.size,2.8),np.ones(x.size)])
+        self.source.write_bytes(fixture_pcd(np.vstack([walls,ceiling])))
+        with self.assertRaisesRegex(ValueError,'拾取地面'):
+            self.export(options=replace(self.options,ground_z=None))
+
     def test_all_points_preserved_beyond_preview_budget_and_intensity_unchanged(self):
         points = np.tile(room(), (16, 1))
         self.assertGreater(len(points), 120000)

@@ -220,39 +220,68 @@ def _inspect(path, options, rotation, check):
 
 
 def _estimate_ground(sample):
-    """Lowest strong horizontal height mode, weighted by XY coverage, not density.
+    """Lowest supported horizontal plane, independent of ceiling point density.
 
     A suggestion for a SINGLE LEVEL, not semantic floor detection. Ceilings and
     multi-level terrain require the user's height/crop selection and preview.
     """
     if len(sample) < 20:
         raise ValueError('自动估计地面需要更多点；请手动指定旋转后的地面 Z')
-    z_low, z_high = np.quantile(sample[:, 2], [.005, .995])
+    z_low, z_high = sample[:, 2].min(), sample[:, 2].max()
     if z_high - z_low > 200:
         raise ValueError('高度范围过大，请裁剪到一层并手动指定地面 Z')
     step = .05
-    selected = sample[(sample[:, 2] >= z_low-step) & (sample[:, 2] <= z_high+step)]
+    selected = sample
     z_bin = np.floor(selected[:, 2] / step).astype(np.int64)
     covered = np.column_stack([np.floor(selected[:, :2] / .2).astype(np.int64), z_bin])
     covered = np.unique(covered, axis=0)
     bins, counts = np.unique(covered[:, 2], return_counts=True)
-    # Adjacent bins may split a noisy floor. Combine before choosing the first
-    # substantial peak; a single isolated low outlier cannot establish a floor.
+    # Adjacent bins may split a noisy floor. A global fraction-of-maximum
+    # threshold would reject a small observed floor below a much wider ceiling.
     support = dict(zip(bins.tolist(), counts.tolist()))
     scores = np.array([support.get(int(b)-1, 0) + int(n) + support.get(int(b)+1, 0)
                        for b, n in zip(bins, counts)])
-    eligible = bins[scores >= max(10, .3 * scores.max())]
-    if not len(eligible):
-        raise ValueError('未找到足够的水平地面证据，请手动指定地面 Z')
-    # Prefer the highest-support bin inside the lowest connected height peak.
-    group = [int(eligible[0])]
-    for b in eligible[1:]:
-        if int(b) - group[-1] > 2:
-            break
-        group.append(int(b))
-    best = max(group, key=lambda b: support.get(b, 0))
-    near = selected[np.abs(selected[:, 2] - (best+.5)*step) <= step, 2]
-    return float(np.median(near))
+    score_map = dict(zip(bins.tolist(), scores.tolist()))
+    # A floor should be below the bulk of non-planar scene returns. If only a
+    # high ceiling is supported, ask for a floor pick rather than exporting it
+    # as traversable terrain. An entirely planar floor-only cloud is allowed.
+    upper = float('inf') if z_high-z_low < .18 else float(np.median(sample[:, 2])-.15)
+    candidates = [int(b) for b, score in zip(bins, scores) if score >= 10
+                  and (b+.5)*step <= upper
+                  and score >= score_map.get(int(b)-1, 0) and score >= score_map.get(int(b)+1, 0)]
+    random = np.random.default_rng(19)
+    for height_bin in candidates:
+        near = selected[np.abs(selected[:, 2]-(height_bin+.5)*step) <= .09]
+        if len(near) < 30:
+            continue
+        # Balance repeated scans in all three dimensions, not just XY: selecting
+        # only one z per XY would make a horizontal wall cross-section look flat.
+        _, indices = np.unique(np.floor(near / [.05, .05, .01]).astype(np.int64), axis=0, return_index=True)
+        near = near[indices]
+        if len(near) < 30:
+            continue
+        if len(near) > 6000:
+            near = near[random.choice(len(near), 6000, replace=False)]
+        best = None
+        for _ in range(64):
+            a, b, c = near[random.choice(len(near), 3, replace=False)]
+            normal = np.cross(b-a, c-a)
+            norm = np.linalg.norm(normal)
+            if norm < 1e-8 or abs(normal[2])/norm < math.cos(math.radians(15)):
+                continue
+            residual = np.abs((near-a) @ (normal/norm))
+            inliers = residual <= .025
+            if inliers.mean() >= .65 and (best is None or inliers.sum() > best.sum()):
+                best = inliers
+        if best is None:
+            continue
+        plane = near[best]
+        # Reject one wall edge / a narrow stripe, even when RANSAC finds a plane.
+        if (len(np.unique(np.floor(plane[:, :2]/.2), axis=0)) < 10
+                or np.linalg.eigvalsh(np.cov(plane[:, :2].T))[0] < .015):
+            continue
+        return float(np.median(plane[:, 2]))
+    raise ValueError('未找到有足够面积的近水平地面；请在三维视图拾取地面或手动指定旋转后的地面 Z')
 
 
 def _neighbor_sum(values):

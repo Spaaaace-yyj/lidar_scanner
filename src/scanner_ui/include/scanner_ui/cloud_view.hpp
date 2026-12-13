@@ -28,6 +28,10 @@ class CloudView : public QWidget {
   void setFollow(bool follow);
   void setColorMode(int mode);
   int pointCount() const { return static_cast<int>(values_.size()); }
+ signals:
+  void pointPicked(const QJsonArray &point);
+ protected:
+  bool eventFilter(QObject *object, QEvent *event) override;
  private:
   void updateColors();
   void render();
