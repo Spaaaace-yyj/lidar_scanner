@@ -166,6 +166,80 @@ def _canonical(channels):
     return result.tobytes()
 
 
+def iter_pcd_xyzi(path, chunk_size=131072, decompression_limit=512 * 1024 * 1024):
+    """Read ALL points in bounded XYZI blocks; never use the preview stride.
+
+    Binary PCD is memory mapped. PCL compressed files use the same guarded LZF
+    decoder as the viewer; large compressed files must first become binary PCD.
+    Non-finite rows are deliberately left for the consumer to count/filter.
+    """
+    if chunk_size < 1:
+        raise ValueError('PCD 分块点数必须大于零')
+    path = Path(path)
+    with path.open('rb') as stream:
+        header, fields, sizes, counts, points, dtype = _header(stream)
+        mode = header['DATA'][0].lower()
+        intensity = next((name for name in ['intensity', 'reflectivity'] if name in fields), None)
+        names = ['x', 'y', 'z'] + ([intensity] if intensity else [])
+        if mode == 'binary':
+            offset = stream.tell()
+            if path.stat().st_size - offset != points * dtype.itemsize:
+                raise ValueError('PCD 二进制数据长度与文件头不匹配')
+            if not points:
+                return
+            array = np.memmap(path, dtype=dtype, mode='r', offset=offset, shape=(points,))
+            for start in range(0, points, chunk_size):
+                block = array[start:start + chunk_size]
+                channels = [block[name] for name in names]
+                if not intensity:
+                    channels.append(np.zeros(len(block)))
+                yield np.column_stack(channels).astype(np.float64)
+        elif mode == 'ascii':
+            columns = sum(counts)
+            offsets = np.cumsum([0] + counts[:-1]).tolist()
+            indices = [offsets[fields.index(name)] for name in names]
+            selected, read = [], 0
+            for raw in stream:
+                if not raw.strip():
+                    continue
+                values = raw.split()
+                if len(values) != columns:
+                    raise ValueError('PCD ASCII 数据列数不匹配')
+                row = [float(value) for value in values]
+                selected.append([row[index] for index in indices] + ([] if intensity else [0.]))
+                read += 1
+                if len(selected) == chunk_size:
+                    yield np.asarray(selected, dtype=np.float64)
+                    selected = []
+            if read != points:
+                raise ValueError('PCD ASCII 点数与文件头不匹配')
+            if selected:
+                yield np.asarray(selected, dtype=np.float64)
+        elif mode == 'binary_compressed':
+            lengths = stream.read(8)
+            if len(lengths) != 8:
+                raise ValueError('PCD 压缩长度不完整')
+            compressed, expanded = struct.unpack('<II', lengths)
+            if expanded != points * dtype.itemsize or max(compressed, expanded) > decompression_limit:
+                raise ValueError('压缩 PCD 超出 512 MiB 解压上限，请先转换为 binary PCD；导出不会抽稀输入')
+            payload = stream.read(compressed)
+            if len(payload) != compressed or stream.read(1):
+                raise ValueError('PCD 压缩数据长度不匹配')
+            unpacked = lzf_decompress(payload, expanded)
+            channels, position = {}, 0
+            for name, size, count in zip(fields, sizes, counts):
+                if name in names:
+                    channels[name] = np.frombuffer(unpacked, dtype=dtype.fields[name][0], count=points, offset=position)
+                position += points * size * count
+            for start in range(0, points, chunk_size):
+                values = [channels[name][start:start + chunk_size] for name in names]
+                if not intensity:
+                    values.append(np.zeros(min(chunk_size, points - start)))
+                yield np.column_stack(values).astype(np.float64)
+        else:
+            raise ValueError('不支持的 PCD DATA 格式：' + mode)
+
+
 class VoxelPreview:
     def __init__(self, voxel=0.12, maximum=120000, cache=350000):
         self.voxel, self.maximum, self.cache = voxel, maximum, cache

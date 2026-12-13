@@ -18,6 +18,7 @@
 #include <QFrame>
 #include <QInputDialog>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -25,10 +26,13 @@
 #include <QMap>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QTabWidget>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -170,6 +174,8 @@ void MainWindow::buildUi() {
     const auto path=QFileDialog::getOpenFileName(this,"打开点云文件",{},"点云文件 (*.pcd)");
     if (!path.isEmpty()) client_->call("pcd.open",{{"path",path}});
   });
+  exportNavigation_=button("导出导航地图…", "exportNavigation"); side->addWidget(exportNavigation_);
+  connect(exportNavigation_,&QPushButton::clicked,this,&MainWindow::exportNavigation);
   auto *settings = button("设备与存储设置", "settings"); side->addWidget(settings);
   connect(settings,&QPushButton::clicked,this,&MainWindow::settings);
   horizontal->addWidget(sidebar);
@@ -242,6 +248,7 @@ void MainWindow::handleEvent(const QString &event,const QJsonValue &data) {
   else if (event=="error") showError(object["message"].toString());
   else if (event=="log") logs_->appendPlainText(object["time"].toString()+" ["+object["source"].toString()+"] "+object["text"].toString());
   else if (event=="exported") { banner_->setText("工程已导出到："+object["path"].toString()); banner_->show(); }
+  else if (event=="navigation.exported") { navigationResult_=object; showNavigationResult(object); }
   else if (event=="pcd.loaded") {
     pcdLoaded_=true;
     projectInfo_->setText(QString("%1  ·  总点数 %2  ·  预览 %3 点").arg(object["path"].toString())
@@ -267,7 +274,7 @@ void MainWindow::updateStatus(const QJsonObject &value) {
   const QMap<QString,QString> operations{{"driver_start","连接雷达"},{"driver_stop","停止雷达"},
     {"driver_restart","重启雷达"},{"scan_start","准备建图"},{"scan_stop","保存项目"},
     {"fault_save","保存故障前数据"},{"export","导出项目"},{"load_pcd","读取点云"},
-    {"open_replay","打开回放"},{"shutdown","保存并退出"}};
+    {"open_replay","打开回放"},{"shutdown","保存并退出"},{"navigation_export","导出导航地图"}};
   phase_->setText(phaseName(value["state"].toString())+(busy?"  /  "+operations.value(value["operation"].toString(),"处理中"):QString()));
   startDriver_->setEnabled(available&&!busy&&!running);
   stopDriver_->setEnabled(available&&!busy&&running&&!active);
@@ -277,6 +284,7 @@ void MainWindow::updateStatus(const QJsonObject &value) {
   projects_->setEnabled(available&&!active&&!busy);
   replay_->setEnabled(available&&!active&&!busy&&project_["has_replay"].toBool());
   openPcd_->setEnabled(available&&!active&&!busy&&pcdFiles_->count()>0);
+  exportNavigation_->setEnabled(available&&!active&&!busy);
   const bool replay=value["state"].toString()=="replaying";
   for (QWidget *widget : QList<QWidget *>{play_,speed_,slider_}) widget->setEnabled(available&&replay&&!busy);
   lidarRate_->setText(QString::number(value["rates"].toObject()["lidar_hz"].toDouble(),'f',1));
@@ -284,7 +292,8 @@ void MainWindow::updateStatus(const QJsonObject &value) {
   points_->setText(QString::number(active?value["point_count"].toDouble():project_["point_count"].toDouble(),'f',0));
   duration_->setText(clockText(active?value["duration"].toDouble():project_["duration"].toDouble()));
   disk_->setText(QString::number(value["free_bytes"].toDouble()/(1024.0*1024*1024),'f',1));
-  if (!value["error"].toString().isEmpty()) { banner_->setText(value["error"].toString()); banner_->show(); }
+  if (!value["navigation_progress"].toString().isEmpty()) { banner_->setText(value["navigation_progress"].toString()); banner_->show(); }
+  else if (!value["error"].toString().isEmpty()) { banner_->setText(value["error"].toString()); banner_->show(); }
   else if (!value["ros_error"].toString().isEmpty()) { banner_->setText(value["ros_error"].toString()); banner_->show(); }
   else if (available) banner_->hide();
 }
@@ -323,6 +332,120 @@ void MainWindow::createProject() {
   const auto name=QInputDialog::getText(this,"新建扫描项目","项目名称",QLineEdit::Normal,
     QDateTime::currentDateTime().toString("yyyy-MM-dd 扫描"),&ok);
   if (ok) client_->call("project.create",{{"name",name}});
+}
+
+void MainWindow::exportNavigation() {
+  QDialog dialog(this); dialog.setObjectName("navigationExportDialog");
+  dialog.setWindowTitle("导出机器人导航地图"); dialog.resize(760,680);
+  auto *layout=new QVBoxLayout(&dialog);
+  auto *intro=new QLabel("从完整点云生成配套的 GICP 三维地图和 Nav2 二维地图。可选择当前项目地图，或外部清理、优化后的 PCD。");
+  intro->setWordWrap(true); layout->addWidget(intro);
+  auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
+  auto *basic=new QWidget; auto *form=new QFormLayout(basic); form->setSpacing(12);
+  auto *basicScroll=new QScrollArea; basicScroll->setWidgetResizable(true); basicScroll->setWidget(basic); basicScroll->setFrameShape(QFrame::NoFrame);
+  tabs->addTab(basicScroll,"地图与地面");
+  const auto current=status_["pcd_path"].toString();
+  auto *source=new QLineEdit(current.isEmpty()?pcdFiles_->currentData().toString():current);
+  source->setObjectName("navigationInput");
+  const auto projectPath=project_["path"].toString();
+  const auto exportName="navigation_"+QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz");
+  auto *output=new QLineEdit((projectPath.isEmpty()?QDir::homePath()+"/LidarScannerNavigationExports":projectPath+"/navigation")+"/"+exportName);
+  output->setObjectName("navigationOutput");
+  auto *inputRow=new QHBoxLayout; inputRow->addWidget(source,1); auto *browseInput=button("选择 PCD", "navigationBrowseInput"); inputRow->addWidget(browseInput);
+  auto *outputRow=new QHBoxLayout; outputRow->addWidget(output,1); auto *browseOutput=button("选择父目录", "navigationBrowseOutput"); outputRow->addWidget(browseOutput);
+  connect(browseInput,&QPushButton::clicked,&dialog,[this,source] {
+    const auto path=QFileDialog::getOpenFileName(this,"选择完整点云地图",source->text(),"点云文件 (*.pcd)");
+    if (!path.isEmpty()) source->setText(path);
+  });
+  connect(browseOutput,&QPushButton::clicked,&dialog,[this,output,exportName] {
+    const auto path=QFileDialog::getExistingDirectory(this,"选择导出父目录",QFileInfo(output->text()).absolutePath());
+    if (!path.isEmpty()) output->setText(path+"/"+exportName);
+  });
+  auto number=[](double low,double high,double value,double step=0.01,int decimals=3) {
+    auto *spin=new QDoubleSpinBox; spin->setRange(low,high); spin->setDecimals(decimals); spin->setSingleStep(step); spin->setValue(value); return spin;
+  };
+  auto *resolution=number(.01,.5,.05); resolution->setObjectName("navigationResolution");
+  auto *automatic=new QCheckBox("自动估计水平地面（单层场景）"); automatic->setChecked(true); automatic->setObjectName("navigationAutoGround");
+  auto *ground=number(-10000,10000,0); ground->setEnabled(false); ground->setObjectName("navigationGroundZ");
+  connect(automatic,&QCheckBox::toggled,ground,[ground](bool value){ground->setEnabled(!value);});
+  auto *band=number(.02,1,.3); auto *tolerance=number(.005,.5,.06); auto *minimum=number(.01,4,.1); auto *maximum=number(.02,5,.5);
+  auto *fill=number(0,.5,.1); auto *step=number(.01,1,.1);
+  form->addRow("输入完整 PCD",inputRow); form->addRow("新的导出目录",outputRow);
+  form->addRow("二维分辨率 / m",resolution); form->addRow("地面基准",automatic);
+  form->addRow("旋转后地面 Z / m",ground); form->addRow("地面高度允许变化 ±m",band);
+  form->addRow("地面测量容差 / m",tolerance);
+  form->addRow("最小障碍高度 / m",minimum); form->addRow("机器人净空高度 / m",maximum);
+  form->addRow("最大地面台阶 / m",step); form->addRow("地面补洞距离 / m",fill);
+  auto *note=new QLabel("地面会平移到 Z=0；障碍高度相对局部地面计算。补洞仅扩展邻近已观测地面，0 表示关闭。多层、坡道和复杂地形应手动确认地面与高度范围，导出后检查二维预览。");
+  note->setWordWrap(true); note->setObjectName("muted"); form->addRow(note);
+  auto *advanced=new QWidget; auto *coordinates=new QFormLayout(advanced); coordinates->setSpacing(12);
+  auto *advancedScroll=new QScrollArea; advancedScroll->setWidgetResizable(true); advancedScroll->setWidget(advanced); advancedScroll->setFrameShape(QFrame::NoFrame); tabs->addTab(advancedScroll,"坐标与机器人");
+  auto *roll=number(-180,180,0,.1,2); auto *pitch=number(-180,180,0,.1,2); auto *yaw=number(-180,180,0,.1,2);
+  auto *offsetX=number(-10000,10000,0); auto *offsetY=number(-10000,10000,0);
+  auto *urdf=new QLineEdit; urdf->setPlaceholderText("留空使用随软件附带的 LCRM 实车 TF 快照");
+  auto *urdfRow=new QHBoxLayout; urdfRow->addWidget(urdf,1); auto *browseUrdf=button("选择 URDF", "navigationBrowseUrdf"); urdfRow->addWidget(browseUrdf);
+  connect(browseUrdf,&QPushButton::clicked,&dialog,[this,urdf] {
+    const auto path=QFileDialog::getOpenFileName(this,"选择已展开的机器人 URDF",{},"机器人描述 (*.urdf *.xml)"); if (!path.isEmpty()) urdf->setText(path);
+  });
+  auto *baseFrame=new QLineEdit("base_footprint"); auto *lidarFrame=new QLineEdit("front_mid360");
+  auto *joints=new QLineEdit("{}");
+  coordinates->addRow("地图 Roll / °",roll); coordinates->addRow("地图 Pitch / °",pitch); coordinates->addRow("地图 Yaw / °",yaw);
+  coordinates->addRow("地图 X 偏移 / m",offsetX); coordinates->addRow("地图 Y 偏移 / m",offsetY);
+  coordinates->addRow("机器人 URDF",urdfRow); coordinates->addRow("机器人底座坐标系",baseFrame); coordinates->addRow("机器人雷达坐标系",lidarFrame);
+  coordinates->addRow("关节位置 JSON / rad",joints);
+  auto *tfNote=new QLabel("地图原点可保留手持初始化位置。默认外参来自 LCRM_Navigation 的 lc2025_sentry_robot，活动关节按零位计算；机器人实际安装或关节位置不同，请导入实际 URDF 并填写关节位置。PCD 已补偿导航加载时的外参，二维图直接使用最终 map 坐标。");
+  tfNote->setWordWrap(true); tfNote->setObjectName("muted"); coordinates->addRow(tfNote);
+  auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel); buttons->setObjectName("navigationExportButtons"); buttons->button(QDialogButtonBox::Save)->setText("生成导航地图"); layout->addWidget(buttons);
+  connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+    if (source->text().trimmed().isEmpty() || output->text().trimmed().isEmpty()) {
+      QMessageBox::warning(&dialog,"缺少路径","请选择完整 PCD，并填写新的导出目录。"); return;
+    }
+    QJsonParseError error; const auto data=QJsonDocument::fromJson(joints->text().toUtf8(),&error);
+    if (error.error!=QJsonParseError::NoError || !data.isObject()) {
+      QMessageBox::warning(&dialog,"关节位置格式","关节位置应为 JSON 对象，例如 {\"gimbal_yaw_joint\":0.0}；角度单位为弧度。"); return;
+    }
+    dialog.accept();
+  });
+  connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+  if (dialog.exec()!=QDialog::Accepted) return;
+  QJsonObject options{{"resolution",resolution->value()},{"ground_band",band->value()},
+    {"ground_tolerance",tolerance->value()},
+    {"min_obstacle_height",minimum->value()},{"max_obstacle_height",maximum->value()},
+    {"ground_fill_radius",fill->value()},{"max_step_height",step->value()},
+    {"roll_deg",roll->value()},{"pitch_deg",pitch->value()},{"yaw_deg",yaw->value()},
+    {"offset_x",offsetX->value()},{"offset_y",offsetY->value()}};
+  if (!automatic->isChecked()) options["ground_z"]=ground->value();
+  QJsonObject params{{"pcd",source->text().trimmed()},{"output",output->text().trimmed()},{"options",options},
+    {"robot_urdf",urdf->text().trimmed()},{"base_frame",baseFrame->text().trimmed()},{"lidar_frame",lidarFrame->text().trimmed()},
+    {"joint_positions",QJsonDocument::fromJson(joints->text().toUtf8()).object()}};
+  if (project_["status"].toString()=="completed" || project_["status"].toString()=="interrupted") params["id"]=project_["id"];
+  navigationResult_={}; client_->call("navigation.export",params);
+}
+
+void MainWindow::showNavigationResult(const QJsonObject &result) {
+  auto *dialog=new QDialog(this); dialog->setAttribute(Qt::WA_DeleteOnClose); dialog->setObjectName("navigationMapPreview");
+  dialog->setWindowTitle("导航地图已生成 · 二维预览"); dialog->resize(900,760);
+  auto *layout=new QVBoxLayout(dialog);
+  const auto stats=result["statistics"].toObject();
+  auto *summary=new QLabel(QString("%1 × %2  /  %3 m 每格\n可通行 %4 格 · 障碍 %5 格 · 未知 %6 格\n黑色：障碍　白色：可通行　灰色：未知")
+    .arg(result["width"].toInt()).arg(result["height"].toInt()).arg(result["options"].toObject()["resolution"].toDouble())
+    .arg(stats["free_cells"].toInt()).arg(stats["occupied_cells"].toInt()).arg(stats["unknown_cells"].toInt()));
+  summary->setWordWrap(true); layout->addWidget(summary);
+  const auto path=result["output"].toString();
+  auto *image=new QLabel; image->setObjectName("navigationMapImage"); image->setAlignment(Qt::AlignCenter);
+  const QPixmap pixmap(path+"/map.pgm");
+  image->setPixmap(pixmap.scaled(840,510,Qt::KeepAspectRatio,Qt::FastTransformation));
+  image->setMinimumHeight(300); layout->addWidget(image,1);
+  auto *details=new QLabel("结果目录："+path+"\nscan.pcd 用于导航 GICP；map_frame.pcd 用于查看最终地图坐标。PGM 和 YAML 已配套生成。请先检查障碍、未知区域和地面高度，再进行机器人定位验证。");
+  details->setWordWrap(true); details->setTextInteractionFlags(Qt::TextSelectableByMouse); layout->addWidget(details);
+  auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close); auto *folder=buttons->addButton("打开结果目录",QDialogButtonBox::ActionRole);
+  connect(folder,&QPushButton::clicked,dialog,[path]{QDesktopServices::openUrl(QUrl::fromLocalFile(path));});
+  connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::close); layout->addWidget(buttons);
+  dialog->show();
+  if (smoke_) {
+    if (pixmap.isNull()) { showError("导航地图预览无法读取 PGM"); return; }
+    dialog->grab().save(QFileInfo(smokePath_).absolutePath()+"/ui-navigation.png");
+  }
 }
 
 void MainWindow::settings() {
@@ -387,8 +510,22 @@ void MainWindow::runSmokeTest(const QString &path) {
       smokeStage_=7; pcdLoaded_=false;
       client_->call("pcd.open",{{"path",project_["path"].toString()+"/map.pcd"}});
     } else if (smokeStage_==7 && pcdLoaded_ && !busy && state=="viewing") {
+      smokeStage_=8;
+      QTimer::singleShot(0,this,[this] {
+        auto *dialog=findChild<QDialog*>("navigationExportDialog");
+        if (!dialog) { showError("导航导出对话框未打开"); return; }
+        auto *buttons=dialog->findChild<QDialogButtonBox*>("navigationExportButtons");
+        if (!buttons) { showError("导航导出按钮未创建"); return; }
+        dialog->grab().save(QFileInfo(smokePath_).absolutePath()+"/ui-navigation-options.png");
+        buttons->button(QDialogButtonBox::Save)->click();
+      });
+      exportNavigation();
+    } else if (smokeStage_==8 && !busy && navigationResult_["state"].toString()=="completed") {
+      if (!findChild<QDialog*>("navigationMapPreview") || navigationResult_["statistics"].toObject()["free_cells"].toInt()<1) {
+        showError("导航导出缺少二维预览或地面数据"); return;
+      }
       timer->stop(); smokePassed_=true; closing_=true;
-      qInfo("UI smoke passed: live preview, save, replay, seek and PCD load"); client_->call("shutdown");
+      qInfo("UI smoke passed: live preview, save, replay, seek, PCD load, navigation export dialog and PGM preview"); client_->call("shutdown");
     }
   });
   timer->start();

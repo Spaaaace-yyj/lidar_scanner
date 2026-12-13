@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<!-- TF-only extraction, Apache-2.0. Upstream: LC-RoboMaster/LCRM_Navigation
+     commit cb60df3f905040ab4743570debcb2489389d4853.
+     lc2025_sentry_robot.sdf.xmacro, rm25_example_robot.def.xmacro and
+     mid360/model.sdf.xmacro. Meshes/inertia are unnecessary for map export.
+     Navigation's default joint_state_publisher starts these yaw joints at 0.
+     Import the actual robot URDF/joint positions if its calibration differs. -->
+<robot name="lcrm_lc2025_sentry_tf_snapshot">
+  <link name="base_footprint"/>
+  <link name="chassis"/>
+  <link name="gimbal_yaw_odom"/>
+  <link name="gimbal_pitch_odom"/>
+  <link name="gimbal_yaw"/>
+  <link name="front_mid360"/>
+  <joint name="base_to_chassis" type="fixed">
+    <parent link="base_footprint"/><child link="chassis"/>
+    <origin xyz="0 0 0.077" rpy="0 0 0"/>
+  </joint>
+  <joint name="gimbal_yaw_odom_joint" type="continuous">
+    <parent link="chassis"/><child link="gimbal_yaw_odom"/>
+    <origin xyz="0 0 0.026" rpy="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <joint name="gimbal_pitch_odom_joint" type="fixed">
+    <parent link="gimbal_yaw_odom"/><child link="gimbal_pitch_odom"/>
+    <origin xyz="0 0 0.355" rpy="0 0 0"/>
+  </joint>
+  <joint name="gimbal_yaw_joint" type="continuous">
+    <parent link="gimbal_pitch_odom"/><child link="gimbal_yaw"/>
+    <origin xyz="0 0 -0.355" rpy="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <joint name="front_livox_joint" type="fixed">
+    <parent link="gimbal_yaw"/><child link="front_mid360"/>
+    <origin xyz="-0.2 0.1 0.44" rpy="0 0 0"/>
+  </joint>
+</robot>

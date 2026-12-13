@@ -38,6 +38,7 @@ class ScannerManager:
         self.mobile_status = lambda: {'state': 'disabled', 'connected': False}
         self.last_view_binary = b''
         self.pcd_path = ''
+        self.navigation_progress = ''
         self.demo = demo
         self.process_factory = process_factory
         self.lock = threading.RLock()
@@ -109,6 +110,7 @@ class ScannerManager:
                 'active_project': self.active_id, 'project_root': str(self.store.root),
                 'rates': dict(self.rates), 'pose': self.pose,
                 'preview': self.live_preview.status(),
+                'navigation_progress': self.navigation_progress,
                 'point_count': capture.point_count if capture else 0,
                 'frame_count': capture.frame_count if capture else 0,
                 'duration': (time.monotonic_ns() - capture.started_ns) / 1e9 if capture else 0.0,
@@ -225,6 +227,11 @@ class ScannerManager:
             self._require_idle()
             destination = params.get('destination') or str(Path.home() / 'LidarScannerExports')
             return self._submit('export', lambda: self._export(params['id'], destination))
+        if method == 'navigation.export':
+            self._require_idle()
+            self._close_player()
+            self.error = ''
+            return self._submit('navigation_export', lambda: self._export_navigation(dict(params)))
         if method == 'driver.start':
             return self._submit('driver_start', self._start_driver)
         if method == 'driver.stop':
@@ -296,8 +303,39 @@ class ScannerManager:
             pc_files.append({'name': '完整地图 map.pcd', 'path': str(path / 'map.pcd')})
         for pcd in sorted((path / 'pointlio').glob('*.pcd')):
             pc_files.append({'name': 'Point-LIO / ' + pcd.name, 'path': str(pcd)})
+        for entry in item.get('navigation_exports', []):
+            pcd = Path(entry['path']) / 'map_frame.pcd'
+            if pcd.is_file():
+                pc_files.append({'name': '导航地图 / '+pcd.parent.name, 'path': str(pcd)})
         return {**item, 'path': str(path), 'pcd_files': pc_files,
                 'has_replay': (path / 'capture/frames.jsonl').is_file()}
+
+    def _export_navigation(self, params):
+        from .navigation_export import NavigationOptions, export_navigation
+        identity = params.get('id')
+        if identity and self.store.load(identity)['status'] not in {'completed', 'interrupted'}:
+            raise ValueError('请先结束并保存扫描项目，或直接选择外部 PCD 导出')
+        source = params.get('pcd') or (str(self.store.path(identity)/'map.pcd') if identity else '')
+        if not source or not params.get('output'):
+            raise ValueError('请指定完整 PCD 和新的导出目录')
+        def progress(message):
+            self.navigation_progress = message
+            self.log('navigation', message)
+            self.emit('status', self.status())
+        try:
+            result = export_navigation(source, params['output'], NavigationOptions(**params.get('options', {})),
+                                       params.get('robot_urdf') or None, params.get('joint_positions'),
+                                       params.get('base_frame', 'base_footprint'), params.get('lidar_frame', 'front_mid360'),
+                                       progress=progress, cancelled=lambda: self.shutdown_requested or self.closed)
+            if identity:
+                item = self.store.load(identity)
+                exports = item.get('navigation_exports', []) + [{'path': result['output'],
+                    'created_at': result['created_at'], 'source': result['input'], 'statistics': result['statistics']}]
+                self.store.save(identity, navigation_exports=exports)
+                self.emit('project', self.project_info(identity))
+            self.emit('navigation.exported', result)
+        finally:
+            self.navigation_progress = ''
 
     def _start_driver(self):
         if not self.bridge:

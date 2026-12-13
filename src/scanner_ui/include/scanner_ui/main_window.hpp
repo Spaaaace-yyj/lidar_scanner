@@ -32,6 +32,8 @@ class MainWindow : public QMainWindow {
   void openSelectedProject();
   void createProject();
   void settings();
+  void exportNavigation();
+  void showNavigationResult(const QJsonObject &);
   void showError(const QString &);
   QString selectedListId() const;
   ScannerClient *client_;
@@ -40,7 +42,7 @@ class MainWindow : public QMainWindow {
   QComboBox *pcdFiles_;
   QComboBox *speed_;
   QPushButton *startDriver_, *stopDriver_, *restartDriver_, *startScan_, *stopScan_;
-  QPushButton *replay_, *play_, *openPcd_;
+  QPushButton *replay_, *play_, *openPcd_, *exportNavigation_;
   QLabel *connection_, *phase_, *projectTitle_, *projectInfo_, *banner_;
   QLabel *lidarRate_, *imuRate_, *points_, *duration_, *disk_, *timeline_;
   QSlider *slider_;
@@ -48,6 +50,7 @@ class MainWindow : public QMainWindow {
   QJsonObject status_, project_, settings_;
   QJsonArray projectList_;
   QJsonObject replayState_;
+  QJsonObject navigationResult_;
   bool demo_, closing_ = false, smoke_ = false, pcdLoaded_ = false, smokePassed_ = false;
   QString smokePath_, smokeProject_;
   int smokeStage_ = 0;
