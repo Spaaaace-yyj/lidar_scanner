@@ -1,35 +1,58 @@
-<?xml version="1.0"?>
-<!-- TF-only extraction, Apache-2.0. Upstream: LC-RoboMaster/LCRM_Navigation
-     commit cb60df3f905040ab4743570debcb2489389d4853.
-     lc2025_sentry_robot.sdf.xmacro, rm25_example_robot.def.xmacro and
-     mid360/model.sdf.xmacro. Meshes/inertia are unnecessary for map export.
-     Navigation's default joint_state_publisher starts these yaw joints at 0.
-     Import the actual robot URDF/joint positions if its calibration differs. -->
-<robot name="lcrm_lc2025_sentry_tf_snapshot">
-  <link name="base_footprint"/>
-  <link name="chassis"/>
-  <link name="gimbal_yaw_odom"/>
-  <link name="gimbal_pitch_odom"/>
-  <link name="gimbal_yaw"/>
-  <link name="front_mid360"/>
-  <joint name="base_to_chassis" type="fixed">
-    <parent link="base_footprint"/><child link="chassis"/>
-    <origin xyz="0 0 0.077" rpy="0 0 0"/>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TF-only extraction, Apache-2.0. Source LC-RoboMaster/LCRM_Navigation
+     branch dev_new_urdf, commit 83824fccd82cd0318e0c1d0cd286a5fb1fa609d4,
+     src/lc_robot_description/urdf/lc_sentry2027.urdf,
+     blob e8d7d8f7b4dbe09b6b021d687ffe17aa6063301a.
+     CAD export credit: SolidWorks to URDF Exporter, Stephen Brawner.
+     Joint origins/axes are unchanged; meshes and inertial data are omitted.
+     Navigation uses mid360_imu for Point-LIO body, front_mid360 for raw LiDAR.
+     This is reference metadata. dev_new_urdf loads map PCD AS-IS and does
+     not apply this mount transform to the complete point cloud map. -->
+<robot name="lc_sentry2027_tf_snapshot">
+  <link name="base_footprint" />
+  <link name="base_link" />
+  <link name="front_mid360" />
+  <link name="gimbal_yaw" />
+  <link name="lidar_fixed_link" />
+  <link name="mid360_imu" />
+  <link name="mid360_link" />
+  <link name="yaw_link" />
+  <joint name="yaw_joint" type="continuous">
+    <origin xyz="0 0 0.0573" rpy="0 0 -0.043174" />
+    <parent link="base_link" />
+    <child link="yaw_link" />
+    <axis xyz="0 0 1" />
   </joint>
-  <joint name="gimbal_yaw_odom_joint" type="continuous">
-    <parent link="chassis"/><child link="gimbal_yaw_odom"/>
-    <origin xyz="0 0 0.026" rpy="0 0 0"/><axis xyz="0 0 1"/>
+  <joint name="yawToLidarFix_joint" type="fixed">
+    <origin xyz="0 -0.1471 0.075678" rpy="0.38397 0 0" />
+    <parent link="yaw_link" />
+    <child link="lidar_fixed_link" />
+    <axis xyz="0 0 0" />
   </joint>
-  <joint name="gimbal_pitch_odom_joint" type="fixed">
-    <parent link="gimbal_yaw_odom"/><child link="gimbal_pitch_odom"/>
-    <origin xyz="0 0 0.355" rpy="0 0 0"/>
+  <joint name="lidarFixToMid360_joint" type="fixed">
+    <origin xyz="0 0 0.047" rpy="0 0 3.14159265358979" />
+    <parent link="lidar_fixed_link" />
+    <child link="mid360_link" />
+    <axis xyz="0 0 0" />
   </joint>
-  <joint name="gimbal_yaw_joint" type="continuous">
-    <parent link="gimbal_pitch_odom"/><child link="gimbal_yaw"/>
-    <origin xyz="0 0 -0.355" rpy="0 0 0"/><axis xyz="0 0 1"/>
+  <joint name="base_footprint_to_base_link" type="fixed">
+    <parent link="base_footprint" />
+    <child link="base_link" />
+    <origin xyz="0 0 0.0513" rpy="0 0 0" />
   </joint>
-  <joint name="front_livox_joint" type="fixed">
-    <parent link="gimbal_yaw"/><child link="front_mid360"/>
-    <origin xyz="-0.2 0.1 0.44" rpy="0 0 0"/>
+  <joint name="mid360_to_imu" type="fixed">
+    <parent link="mid360_link" />
+    <child link="mid360_imu" />
+    <origin xyz="0.011 0.02329 -0.04412" rpy="0 0 0" />
+  </joint>
+  <joint name="yaw_link_to_gimbal_yaw" type="fixed">
+    <parent link="yaw_link" />
+    <child link="gimbal_yaw" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+  </joint>
+  <joint name="mid360_link_to_front_mid360" type="fixed">
+    <parent link="mid360_link" />
+    <child link="front_mid360" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
   </joint>
 </robot>

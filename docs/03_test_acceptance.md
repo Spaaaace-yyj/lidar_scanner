@@ -1,6 +1,6 @@
 # 测试计划与验收记录
 
-导航地图增量验收：后台几何/文件/互斥回归、Qt 导出对话框与预览、真实 Humble map_server + robot_state_publisher + PCL 加载检查，详见[导航导出验证](10_navigation_export.md#验证)。现场需确认机器人 TF 与导出一致、三维/二维墙体叠加吻合、合理初值下的 GICP 定位和低障碍/未知区域表现；本次不修改导航定位算法。
+导航地图增量验收：以 dev_new_urdf 为基线验证 PCL 原样加载 map 点云、lc_sentry2027 的机器人 TF 参考、真实 Humble map_server 和 Qt 预览，详见[导航导出验证](10_navigation_export.md#验证)。现场需确认实际机器人 TF/关节反馈正确、三维/二维墙体叠加吻合、合理初值下持续 GICP 定位和低障碍/未知区域表现；本次不修改导航定位算法。
 
 本期验收分三层：纯后台自动测试、Ubuntu / Humble 集成与 Qt 演示测试、真实设备现场测试。演示成功不能替代雷达实测，构建成功不能证明地图精度。
 

@@ -36,7 +36,7 @@ v0.2 的完整 Ubuntu / Humble、Qt、Point-LIO / MCAP 自动验证已通过，�
 - VTK 三维点云、高度 / 强度着色、轨迹、位姿坐标轴；相机跟随，鼠标旋转、平移、缩放、俯视和适应地图。
 - 项目新建、重命名、导出、打开目录和移入可恢复的回收站。
 - 无需运行 ROS 的项目输出回放：播放、暂停、0.25–4 倍速、时间轴定位；打开 ASCII / binary / binary_compressed PCD。
-- Qt 离线导航地图导出：完整项目或外部 PCD → LCRM GICP `scan.pcd`、配套 Nav2 PGM / YAML、最终坐标 PCD、转换记录和启动脚本；支持地面、净空、地图朝向与机器人 URDF 设置。[操作与坐标说明](docs/10_navigation_export.md)。
+- Qt 离线导航地图导出：完整项目或外部 PCD → LCRM **dev_new_urdf** 分支使用的 GICP `scan.pcd`、同一 map 坐标的 Nav2 PGM / YAML、三维查看副本、转换记录和启动脚本；附带 lc_sentry2027 的 TF 参考。[操作与坐标说明](docs/10_navigation_export.md)。旧版针对 main 的导航包请重新导出。
 - 雷达断联、建图 / 录包退出、写盘失败、低磁盘空间会结束当前项目并尝试保存已有数据。恢复设备后必须新建项目，不能续接旧项目。
 - 明确标记的合成数据演示模式，可在没有雷达时体验完整界面流程。
 
@@ -91,7 +91,7 @@ cd lidar_scanner
 | [使用说明](docs/04_user_manual.md) | 仅通过界面扫描、查看、回放与故障恢复 |
 | [部署与开发](docs/05_deployment.md) | 依赖、构建、配置、调试和测试命令 |
 | [交付记录](docs/06_delivery_report.md) | 实测结果、已知限制和待现场确认事项 |
-| [机器人导航地图导出](docs/10_navigation_export.md) | Qt / CLI 操作、GICP 外参补偿、PGM / YAML 坐标、部署和验证 |
+| [机器人导航地图导出](docs/10_navigation_export.md) | dev_new_urdf 适配、Qt / CLI 操作、三维/二维同帧、部署和验证 |
 | [第三方来源与协议](THIRD_PARTY_NOTICES.md) | Agras 社区驱动、Point-LIO、Livox 等出处 |
 
 ## 测试

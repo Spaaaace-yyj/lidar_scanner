@@ -1,8 +1,8 @@
 """Offline LCRM navigation bundle. ROS is NOT needed to export or inspect it.
 
-LCRM cb60df3 loads the prior cloud and applies A = T_base_footprint_front_mid360.
-The file therefore contains A^-1 T_map_scan p, while the PGM and map_frame.pcd
-use T_map_scan p. Applying A at runtime reconstructs exactly the same map frame.
+LCRM dev_new_urdf loads the prior PCD AS-IS in map coordinates. scan.pcd,
+map_frame.pcd and the PGM all use T_map_scan p. Robot URDF and joint poses
+describe the robot TF only and MUST NOT transform the complete world map.
 
 The offline rasterizer follows terrain_analysis's neighborhood ground quantile
 and relative-height obstacle test. It is not a replay of slam_toolbox: observed
@@ -24,7 +24,11 @@ from .pcd import _header, iter_pcd_xyzi
 from .storage import atomic_json, utc_now
 
 NAV_REPOSITORY = 'https://github.com/LC-RoboMaster/LCRM_Navigation'
-NAV_COMMIT = 'cb60df3f905040ab4743570debcb2489389d4853'
+NAV_BRANCH = 'dev_new_urdf'
+NAV_COMMIT = '83824fccd82cd0318e0c1d0cd286a5fb1fa609d4'
+NAV_PROFILE = 'lcrm-dev_new_urdf-map-v2'
+URDF_SOURCE_PATH = 'src/lc_robot_description/urdf/lc_sentry2027.urdf'
+URDF_SOURCE_BLOB = 'e8d7d8f7b4dbe09b6b021d687ffe17aa6063301a'
 
 
 @dataclass(frozen=True)
@@ -93,7 +97,7 @@ def rpy_matrix(roll, pitch, yaw):
                      [-sp, cp*sr, cp*cr]], dtype=np.float64)
 
 
-def robot_transform(path=None, base_frame='base_footprint', lidar_frame='front_mid360', joint_positions=None):
+def robot_transform(path=None, base_frame='base_footprint', lidar_frame='mid360_imu', joint_positions=None):
     """Resolve URDF joint origins and joint motion; never use mesh visual poses."""
     path = Path(path or default_robot_urdf()).expanduser().resolve()
     if path.stat().st_size > 4 * 1024 * 1024:
@@ -163,10 +167,14 @@ def robot_transform(path=None, base_frame='base_footprint', lidar_frame='front_m
     unknown = positions.keys() - used.keys()
     if unknown:
         raise ValueError('指定了不在雷达 TF 链上的活动关节：' + ', '.join(sorted(unknown)))
+    bundled = path == default_robot_urdf().resolve()
     return result, {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest(),
                     'base_frame': base_frame, 'lidar_frame': lidar_frame,
                     'joint_positions': used, 'implicit_zero_joints': implicit_zero,
-                    'bundled_snapshot': path == default_robot_urdf().resolve()}
+                    'bundled_snapshot': bundled, 'role': 'robot_tf_reference_only',
+                    'source': {'repository': NAV_REPOSITORY, 'branch': NAV_BRANCH,
+                               'commit': NAV_COMMIT, 'path': URDF_SOURCE_PATH,
+                               'blob': URDF_SOURCE_BLOB} if bundled else None}
 
 
 def _pcd_header(count):
@@ -380,7 +388,7 @@ def _rasterize(path, options, origin, width, height, check, progress):
 
 
 def export_navigation(source, output, options=None, robot_urdf=None, joint_positions=None,
-                      base_frame='base_footprint', lidar_frame='front_mid360',
+                      base_frame='base_footprint', lidar_frame='mid360_imu',
                       progress=None, cancelled=None):
     options = (options or NavigationOptions()).validate()
     progress = progress or (lambda message: None)
@@ -390,7 +398,15 @@ def export_navigation(source, output, options=None, robot_urdf=None, joint_posit
     source, output = Path(source).expanduser().resolve(), Path(output).expanduser().resolve()
     if source.suffix.lower() != '.pcd' or not source.is_file():
         raise ValueError('请选择完整的 PCD 地图文件')
-    transform, robot = robot_transform(robot_urdf, base_frame, lidar_frame, joint_positions)
+    legacy_manifest = source.parent / 'navigation_export.json'
+    if source.name == 'scan.pcd' and legacy_manifest.is_file():
+        import json
+        if legacy_manifest.stat().st_size > 1024*1024:
+            raise ValueError('输入目录的导航导出清单过大，请选择原始项目地图')
+        prior = json.loads(legacy_manifest.read_text(encoding='utf-8'))
+        if prior.get('schema_version') == 1:
+            raise ValueError('这是旧版 main 的 scan.pcd，不能作为 dev_new_urdf 输入；请选择原始 map.pcd 或旧包的 map_frame.pcd 重新导出')
+    robot_mount, robot = robot_transform(robot_urdf, base_frame, lidar_frame, joint_positions)
     if output.exists():
         raise ValueError('导出目录已存在，请选择一个新的目录；不会覆盖已有地图')
     original_stat = _stat(source)
@@ -401,7 +417,9 @@ def export_navigation(source, output, options=None, robot_urdf=None, joint_posit
     to_map = np.eye(4)
     to_map[:3, :3] = rotation
     to_map[:3, 3] = [options.offset_x, options.offset_y, -ground_z]
-    to_file = np.linalg.inv(transform) @ to_map
+    # dev_new_urdf::loadGlobalMap does not pre-transform the prior cloud.
+    # The mounting pose is reference metadata, independent of the map frame.
+    to_file = to_map.copy()
     origin = np.floor((low-options.padding)/options.resolution)*options.resolution
     size = np.floor((high+options.padding-origin)/options.resolution).astype(np.int64)+1
     width, height = map(int, size)
@@ -412,24 +430,27 @@ def export_navigation(source, output, options=None, robot_urdf=None, joint_posit
         raise ValueError('剩余空间不足以保存两份完整三维地图及二维地图')
     output.mkdir(exist_ok=False)
     started = time.monotonic()
-    report = {'schema_version': 1, 'state': 'exporting', 'created_at': utc_now(),
-              'navigation_repository': NAV_REPOSITORY, 'navigation_commit': NAV_COMMIT,
+    report = {'schema_version': 2, 'state': 'exporting', 'created_at': utc_now(),
+              'navigation_repository': NAV_REPOSITORY, 'navigation_branch': NAV_BRANCH,
+              'navigation_commit': NAV_COMMIT, 'compatibility_profile': NAV_PROFILE,
+              'prior_map_loading': 'as_is_map_frame', 'robot_name': 'lc_sentry2027',
               'input': str(source), 'input_stat': list(original_stat), 'output': str(output),
               'options': asdict(options), 'input_points': total, 'output_points': valid,
               'ground_z_after_rotation': ground_z, 'ground_was_estimated': options.ground_z is None,
               'map_frame': 'map', 'map_origin': [*origin.tolist(), 0.], 'width': width, 'height': height,
-              'T_map_input': to_map.tolist(), 'T_map_pcd_runtime': transform.tolist(),
+              'T_map_input': to_map.tolist(), 'T_map_pcd_runtime': np.eye(4).tolist(),
+              'T_robot_base_body': robot_mount.tolist(),
               'T_pcd_input': to_file.tolist(), 'robot': robot,
               'rasterizer': 'offline-neighborhood-ground-relative-height-v1',
               'warnings': ['二维图为单层地面投影；导出后检查地面、障碍与未知区域。',
-                           'GICP 当前只进行局部匹配且首次收敛后停止；不能保证任意出生点自动全局定位。',
-                           '机器人启动时 base→lidar TF 必须与本次导出使用的 URDF/关节位置相同。']}
+                           'dev_new_urdf 默认持续局部重定位，仍需要合理初始位姿，不是全局位置搜索。',
+                           '机器人 URDF/关节位置仅用于 TF 参考，禁止用安装外参再次旋转或平移完整地图。']}
     atomic_json(output / 'navigation_export.json', report)
     artifacts = ['scan.pcd', 'map_frame.pcd', 'map.pgm', 'map.yaml', 'robot.urdf', 'run_navigation.sh',
                  'README.md', 'LCRM_Navigation-LICENSE.txt']
     try:
         check()
-        progress(f'统一三维坐标并补偿 GICP 加载外参；地面 Z = {ground_z:.3f} m')
+        progress(f'按 dev_new_urdf 统一三维/二维 map 坐标；地面 Z = {ground_z:.3f} m')
         written = 0
         with (output/'.map_frame.pcd.part').open('xb') as common, (output/'.scan.pcd.part').open('xb') as compatible:
             common.write(_pcd_header(valid)); compatible.write(_pcd_header(valid))
@@ -441,10 +462,9 @@ def export_navigation(source, output, options=None, robot_urdf=None, joint_posit
                 points = _crop(points, options.bounds)
                 if not np.isfinite(points.astype('<f4')).all():
                     raise ValueError('PCD 坐标超出 float32 范围')
-                other = points.copy()
-                other[:, :3] = (points[:, :3]-transform[:3, 3]) @ transform[:3, :3]
-                common.write(points.astype('<f4').tobytes())
-                compatible.write(other.astype('<f4').tobytes())
+                binary = points.astype('<f4').tobytes()
+                common.write(binary)
+                compatible.write(binary)
                 written += len(points)
         if written != valid or _stat(source) != original_stat:
             raise ValueError('输入点云在导出过程中发生变化；请结束建图或其他写入后重试')
@@ -463,28 +483,36 @@ def export_navigation(source, output, options=None, robot_urdf=None, joint_posit
         if hashlib.sha256((output/'.robot.urdf.part').read_bytes()).hexdigest() != robot['sha256']:
             raise ValueError('机器人 URDF 在导出过程中发生变化，请重新导出')
         launcher = ('#!/usr/bin/env bash\nset -euo pipefail\n'
-                    '# First source the BUILT LCRM_Navigation install/setup.bash.\n'
+                    '# Requires BUILT LCRM_Navigation dev_new_urdf (map PCD loaded as-is).\n'
+                    '# First source its install/setup.bash.\n'
                     'bundle="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"\n'
+                    'navigation_share="$(ros2 pkg prefix --share pb2025_nav_bringup)"\n'
+                    'if [[ ! -f "$navigation_share/config/reality/lc_sentry2027.yaml" ]]; then\n'
+                    '  echo "需要先构建并 source LCRM_Navigation 的 dev_new_urdf 分支；当前环境缺少 lc_sentry2027 配置。" >&2\n'
+                    '  exit 2\n'
+                    'fi\n'
                     'exec ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \\\n'
-                    '  slam:=False "map:=$bundle/map.yaml" "prior_pcd_file:=$bundle/scan.pcd" "$@"\n')
+                    '  robot_name:=lc_sentry2027 slam:=False "map:=$bundle/map.yaml" "prior_pcd_file:=$bundle/scan.pcd" "$@"\n')
         (output/'.run_navigation.sh.part').write_text(launcher, encoding='utf-8')
         (output/'.run_navigation.sh.part').chmod(0o755)
         readme = ('# 机器人导航地图包\n\n'
-                  '- `scan.pcd`：兼容 LCRM GICP 加载外参的完整三维点云，不能当作最终 map 坐标查看。\n'
-                  '- `map_frame.pcd`：实际 map 坐标中的完整三维点云，用于与二维图叠加检查。\n'
+                  '- `scan.pcd`：直接给 LCRM dev_new_urdf GICP 加载的 map 坐标完整点云。\n'
+                  '- `map_frame.pcd`：相同坐标、相同内容的三维查看副本，可与二维图叠加。\n'
                   '- `map.pgm` / `map.yaml`：配套单层二维地图，黑=障碍、白=地面、灰=未知。\n'
                   '- `navigation_export.json`：输入路径、参数、三维变换、机器人关节位置和统计。\n\n'
                   '先在机器人终端 source 已构建的导航工作空间 `install/setup.bash`，再执行：\n\n'
                   '```bash\nbash ./run_navigation.sh\n```\n\n'
-                  '当前导航只做局部 GICP 匹配并在首次收敛后停止。机器人需在合理初值附近启动，'
-                  '或及时在 RViz 设置正确初始位置；地图文件无法替代全局位置搜索。\n\n'
+                  'dev_new_urdf 默认每 0.5 秒持续局部 GICP 重定位，收敛后继续更新 map→odom。'
+                  '仍需合理初值，可在 RViz 设置初始位置；持续匹配不能替代全局位置搜索。\n\n'
                   '手持地图的原点不需要等于机器人出生点。二维地图与 map_frame.pcd 共用 map 坐标；'
-                  'scan.pcd 在当前导航内部乘以机器人 base→lidar 外参后才恢复为该 map 坐标。'
-                  '机器人启动时的外参和关节位置必须与本包记录一致。\n\n'
+                  'scan.pcd、map_frame.pcd 和二维图直接共用同一 map 坐标。'
+                  'robot.urdf 仅用于机器人 TF 参考，安装角与关节角不参与整张地图坐标变换。\n\n'
+                  'schema_version=1 的旧导出针对 main 分支，不能直接用在 dev_new_urdf。'
+                  '请从原始 map.pcd 或旧包的 map_frame.pcd 重新导出，勿使用旧 scan.pcd 作为输入。\n\n'
                   '自动地面估计只适用于单层近水平地面。请检查净空高度、低障碍、台阶和未知区域。'
                   '通道、禁行区和既有导航目标坐标需要按新地图重新标注。\n\n'
-                  f'参考导航仓库：{NAV_REPOSITORY}/tree/{NAV_COMMIT}\n\n'
-                  '附带 TF 快照来源为该仓库的 lc2025_sentry_robot SDF/xmacro 关节链（Apache-2.0），'
+                  f'参考导航仓库：{NAV_REPOSITORY}/tree/{NAV_BRANCH}，检查提交 {NAV_COMMIT}\n\n'
+                  '附带 TF 快照来源为该分支 lc_sentry2027.urdf 的实体与别名关节链（Apache-2.0），'
                   '许可证见 LCRM_Navigation-LICENSE.txt。\n')
         (output/'.README.md.part').write_text(readme, encoding='utf-8')
         shutil.copyfile(default_robot_urdf().parent/'LCRM_Navigation-LICENSE.txt', output/'.LCRM_Navigation-LICENSE.txt.part')
@@ -510,9 +538,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='从完整 PCD 导出 LCRM GICP 地图及配套 Nav2 二维地图，不修改原始数据')
     parser.add_argument('--pcd', required=True, help='项目 map.pcd 或外部优化/清理后的完整 PCD')
     parser.add_argument('--output', required=True, help='尚不存在的新目录')
-    parser.add_argument('--robot-urdf', help='展开后的 URDF，默认使用已附带的 LCRM 实车 TF 快照')
+    parser.add_argument('--robot-urdf', help='机器人 TF 参考（不变换整张地图），默认 lc_sentry2027 快照')
     parser.add_argument('--base-frame', default='base_footprint')
-    parser.add_argument('--lidar-frame', default='front_mid360')
+    parser.add_argument('--lidar-frame', default='mid360_imu')
     parser.add_argument('--joint', action='append', default=[], metavar='NAME=VALUE', help='关节位置，角度为弧度，可重复')
     parser.add_argument('--bounds', nargs=4, type=float, metavar=('XMIN', 'YMIN', 'XMAX', 'YMAX'), help='最终 map 坐标中的 XY 裁剪范围，同时裁剪三维和二维输出')
     defaults = asdict(NavigationOptions())

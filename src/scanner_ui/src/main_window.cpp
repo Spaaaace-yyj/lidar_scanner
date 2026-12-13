@@ -347,7 +347,7 @@ void MainWindow::exportNavigation() {
   QDialog dialog(this); dialog.setObjectName("navigationExportDialog");
   dialog.setWindowTitle("导出机器人导航地图"); dialog.resize(760,680);
   auto *layout=new QVBoxLayout(&dialog);
-  auto *intro=new QLabel("从完整点云生成配套的 GICP 三维地图和 Nav2 二维地图。可选择当前项目地图，或外部清理、优化后的 PCD。");
+  auto *intro=new QLabel("目标：LCRM dev_new_urdf / lc_sentry2027。从完整 PCD 生成同一 map 坐标的 GICP 三维地图和 Nav2 二维地图。");
   intro->setWordWrap(true); layout->addWidget(intro);
   auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
   auto *basic=new QWidget; auto *form=new QFormLayout(basic); form->setSpacing(12);
@@ -403,27 +403,28 @@ void MainWindow::exportNavigation() {
     automatic->setChecked(false);
   });
   auto *offsetX=number(-10000,10000,0); auto *offsetY=number(-10000,10000,0);
-  auto *urdf=new QLineEdit; urdf->setPlaceholderText("留空使用随软件附带的 LCRM 实车 TF 快照");
+  auto *urdf=new QLineEdit; urdf->setPlaceholderText("留空使用 dev_new_urdf 的 lc_sentry2027 TF 参考快照");
   auto *urdfRow=new QHBoxLayout; urdfRow->addWidget(urdf,1); auto *browseUrdf=button("选择 URDF", "navigationBrowseUrdf"); urdfRow->addWidget(browseUrdf);
   connect(browseUrdf,&QPushButton::clicked,&dialog,[this,urdf] {
     const auto path=QFileDialog::getOpenFileName(this,"选择已展开的机器人 URDF",{},"机器人描述 (*.urdf *.xml)"); if (!path.isEmpty()) urdf->setText(path);
   });
-  auto *baseFrame=new QLineEdit("base_footprint"); auto *lidarFrame=new QLineEdit("front_mid360");
+  auto *baseFrame=new QLineEdit("base_footprint"); auto *lidarFrame=new QLineEdit("mid360_imu");
   auto *joints=new QLineEdit("{}");
   coordinates->addRow("地图 Roll / °",roll); coordinates->addRow("地图 Pitch / °",pitch); coordinates->addRow("地图 Yaw / °",yaw);
   coordinates->addRow("地图 X 偏移 / m",offsetX); coordinates->addRow("地图 Y 偏移 / m",offsetY);
-  coordinates->addRow("机器人 URDF",urdfRow); coordinates->addRow("机器人底座坐标系",baseFrame); coordinates->addRow("机器人雷达坐标系",lidarFrame);
-  coordinates->addRow("关节位置 JSON / rad",joints);
-  auto *tfNote=new QLabel("地图原点可保留手持初始化位置。默认外参来自 LCRM_Navigation 的 lc2025_sentry_robot，活动关节按零位计算；机器人实际安装或关节位置不同，请导入实际 URDF 并填写关节位置。PCD 已补偿导航加载时的外参，二维图直接使用最终 map 坐标。");
+  coordinates->addRow("机器人 URDF（参考）",urdfRow); coordinates->addRow("机器人底座坐标系",baseFrame); coordinates->addRow("Point-LIO body 坐标系",lidarFrame);
+  coordinates->addRow("参考关节位置 JSON / rad",joints);
+  auto *tfNote=new QLabel("dev_new_urdf 直接读取 map 坐标 PCD，scan.pcd、三维查看副本和二维图使用同一坐标。URDF 来自 lc_sentry2027，原始雷达为 front_mid360，Point-LIO body 为 mid360_imu；这些参数只用于机器人 TF 核对，安装角和关节角不会再次作用于整张地图。旧版导航包请从原始点云重新导出。");
   tfNote->setWordWrap(true); tfNote->setObjectName("muted"); coordinates->addRow(tfNote);
   auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel); buttons->setObjectName("navigationExportButtons"); buttons->button(QDialogButtonBox::Save)->setText("生成导航地图"); layout->addWidget(buttons);
+  buttons->button(QDialogButtonBox::Cancel)->setText("取消");
   connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
     if (source->text().trimmed().isEmpty() || output->text().trimmed().isEmpty()) {
       QMessageBox::warning(&dialog,"缺少路径","请选择完整 PCD，并填写新的导出目录。"); return;
     }
     QJsonParseError error; const auto data=QJsonDocument::fromJson(joints->text().toUtf8(),&error);
     if (error.error!=QJsonParseError::NoError || !data.isObject()) {
-      QMessageBox::warning(&dialog,"关节位置格式","关节位置应为 JSON 对象，例如 {\"gimbal_yaw_joint\":0.0}；角度单位为弧度。"); return;
+      QMessageBox::warning(&dialog,"关节位置格式","关节位置应为 JSON 对象，例如 {\"yaw_joint\":0.0}；角度单位为弧度。"); return;
     }
     dialog.accept();
   });
@@ -458,9 +459,10 @@ void MainWindow::showNavigationResult(const QJsonObject &result) {
   const QPixmap pixmap(path+"/map.pgm");
   image->setPixmap(pixmap.scaled(840,510,Qt::KeepAspectRatio,Qt::FastTransformation));
   image->setMinimumHeight(300); layout->addWidget(image,1);
-  auto *details=new QLabel("结果目录："+path+"\nscan.pcd 用于导航 GICP；map_frame.pcd 用于查看最终地图坐标。PGM 和 YAML 已配套生成。请先检查障碍、未知区域和地面高度，再进行机器人定位验证。");
+  auto *details=new QLabel("结果目录："+path+"\n目标分支：dev_new_urdf。scan.pcd 与 map_frame.pcd 内容相同，可直接与二维图叠加。请检查障碍、未知区域和地面高度，再进行机器人定位验证。");
   details->setWordWrap(true); details->setTextInteractionFlags(Qt::TextSelectableByMouse); layout->addWidget(details);
   auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close); auto *folder=buttons->addButton("打开结果目录",QDialogButtonBox::ActionRole);
+  buttons->button(QDialogButtonBox::Close)->setText("关闭");
   connect(folder,&QPushButton::clicked,dialog,[path]{QDesktopServices::openUrl(QUrl::fromLocalFile(path));});
   connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::close); layout->addWidget(buttons);
   dialog->show();

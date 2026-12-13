@@ -306,7 +306,8 @@ class ScannerManager:
         for entry in item.get('navigation_exports', []):
             pcd = Path(entry['path']) / 'map_frame.pcd'
             if pcd.is_file():
-                pc_files.append({'name': '导航地图 / '+pcd.parent.name, 'path': str(pcd)})
+                label = '导航地图 / ' if entry.get('compatibility_profile') == 'lcrm-dev_new_urdf-map-v2' else '旧版导航图（请重新导出） / '
+                pc_files.append({'name': label+pcd.parent.name, 'path': str(pcd)})
         return {**item, 'path': str(path), 'pcd_files': pc_files,
                 'has_replay': (path / 'capture/frames.jsonl').is_file()}
 
@@ -325,12 +326,13 @@ class ScannerManager:
         try:
             result = export_navigation(source, params['output'], NavigationOptions(**params.get('options', {})),
                                        params.get('robot_urdf') or None, params.get('joint_positions'),
-                                       params.get('base_frame', 'base_footprint'), params.get('lidar_frame', 'front_mid360'),
+                                       params.get('base_frame', 'base_footprint'), params.get('lidar_frame', 'mid360_imu'),
                                        progress=progress, cancelled=lambda: self.shutdown_requested or self.closed)
             if identity:
                 item = self.store.load(identity)
                 exports = item.get('navigation_exports', []) + [{'path': result['output'],
-                    'created_at': result['created_at'], 'source': result['input'], 'statistics': result['statistics']}]
+                    'created_at': result['created_at'], 'source': result['input'], 'statistics': result['statistics'],
+                    'compatibility_profile': result['compatibility_profile'], 'navigation_branch': result['navigation_branch']}]
                 self.store.save(identity, navigation_exports=exports)
                 self.emit('project', self.project_info(identity))
             self.emit('navigation.exported', result)

@@ -38,18 +38,18 @@ def main():
     wall = np.column_stack([np.full(y.size, .525), y.ravel(), z.ravel(), np.full(y.size, 83.)])
     source = root/'handheld.pcd'
     write_frame(source, np.vstack([floor, wall]).astype('<f4').tobytes(), [0,0,0,1,0,0,0])
-    # A real tilted mount tests compensation of BOTH rotation and translation.
-    # Also resolve the shipped snapshot so missing installed data fails CI.
+    # Actual dev_new_urdf robot has a tilted MID360 and an IMU offset. It is
+    # reference TF only: loading the MAP must not apply this mount again.
     default_urdf = default_robot_urdf()
     assert default_urdf.is_file()
     installed_config=Path(get_package_share_directory('scanner_backend'))/'config'
     assert (installed_config/'lcrm_navigation.urdf').is_file()
     assert (installed_config/'LCRM_Navigation-LICENSE.txt').is_file()
-    robot = root/'tilted_robot.urdf'
-    robot.write_text(default_urdf.read_text().replace('xyz="-0.2 0.1 0.44" rpy="0 0 0"',
-                                                   'xyz="-0.2 0.1 0.44" rpy="0.1 0.3 -0.2"'))
+    robot = root/'lc_sentry2027.urdf'
+    robot.write_text(default_urdf.read_text())
     report = export_navigation(source, root/'bundle', NavigationOptions(ground_z=-1.25, yaw_deg=90.,
-                               offset_x=2., offset_y=-3., ground_fill_radius=0.), robot, progress=print)
+                               offset_x=2., offset_y=-3., ground_fill_radius=0.), robot,
+                               joint_positions={'yaw_joint':.63}, progress=print)
     # Compile against actual Humble/PCL instead of reimplementing its PCD IO.
     build = root/'pcl-check-build'
     subprocess.run(['cmake', '-S', str(Path(__file__).with_name('navigation_pcd_check')), '-B', str(build),
@@ -86,19 +86,22 @@ def main():
         deadline = time.monotonic()+15.
         while time.monotonic()<deadline:
             joint = JointState(); joint.header.stamp=node.get_clock().now().to_msg()
-            joint.name=['gimbal_yaw_joint','gimbal_yaw_odom_joint']; joint.position=[0.,0.]
+            joint.name=['yaw_joint']; joint.position=[.63]
             publisher.publish(joint)
             rclpy.spin_once(node, timeout_sec=.05)
-            if received and tf_buffer.can_transform('base_footprint', 'front_mid360', rclpy.time.Time()):
+            if received and tf_buffer.can_transform('base_footprint', 'mid360_imu', rclpy.time.Time()):
                 break
         assert received, 'map_server did not publish the exported map'
-        tf = tf_buffer.lookup_transform('base_footprint','front_mid360',rclpy.time.Time()).transform
+        tf = tf_buffer.lookup_transform('base_footprint','mid360_imu',rclpy.time.Time()).transform
         a = np.eye(4)
         a[:3,:3] = rotation([tf.rotation.x,tf.rotation.y,tf.rotation.z,tf.rotation.w])
         a[:3,3] = [tf.translation.x,tf.translation.y,tf.translation.z]
-        np.testing.assert_allclose(a, report['T_map_pcd_runtime'], atol=1e-10)
-        subprocess.run([str(binary), str(root/'bundle/scan.pcd'), str(root/'bundle/map_frame.pcd'),
-                        *[f'{v:.17g}' for v in a.ravel()]], check=True)
+        np.testing.assert_allclose(a, report['T_robot_base_body'], atol=1e-10)
+        assert not np.allclose(a,np.eye(4)), 'test must include a nontrivial mounting transform'
+        np.testing.assert_array_equal(report['T_map_pcd_runtime'],np.eye(4))
+        assert report['navigation_branch']=='dev_new_urdf'
+        assert (root/'bundle/scan.pcd').read_bytes()==(root/'bundle/map_frame.pcd').read_bytes()
+        subprocess.run([str(binary), str(root/'bundle/scan.pcd'), str(root/'bundle/map_frame.pcd')], check=True)
         message = received[-1]
         assert message.header.frame_id=='map'
         assert message.info.width==report['width'] and message.info.height==report['height']
@@ -116,9 +119,11 @@ def main():
         assert at(1.975, -2.475)==100, 'world XY wall coordinates do not match Nav2'
         assert at(2.525, -3.475)==0, 'observed floor is not traversable'
         assert at(.6,-4.4)==-1, 'unobserved padding must remain unknown'
-        (root/'acceptance.json').write_text(json.dumps({'state':'passed','TF':a.tolist(),
-          'map_server_statistics':stats,'source_navigation_commit':report['navigation_commit']}, indent=2))
-        print('PASS: actual robot_state_publisher TF, PCL prior loading, Nav2 origin/axis and unknown/free/occupied cells', flush=True)
+        (root/'acceptance.json').write_text(json.dumps({'state':'passed','robot_reference_TF':a.tolist(),
+          'prior_map_loading':'as_is_map_frame','T_map_pcd_runtime':report['T_map_pcd_runtime'],
+          'navigation_branch':report['navigation_branch'], 'map_server_statistics':stats,
+          'source_navigation_commit':report['navigation_commit']}, indent=2))
+        print('PASS: dev_new_urdf PCL AS-IS map loading, lc_sentry2027 reference TF, Nav2 origin/axis and unknown/free/occupied cells', flush=True)
         return 0
     finally:
         for process in processes:

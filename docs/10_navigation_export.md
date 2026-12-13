@@ -1,6 +1,6 @@
 # 导出 LCRM 机器人导航地图
 
-新增于 2026-12-13。目标导航仓库为 [LC-RoboMaster/LCRM_Navigation](https://github.com/LC-RoboMaster/LCRM_Navigation)，检查基线 [`cb60df3`](https://github.com/LC-RoboMaster/LCRM_Navigation/tree/cb60df3f905040ab4743570debcb2489389d4853)。本次只修改扫描仪电脑端；导航源码、驱动、Point-LIO 和手机 APK 均未修改。
+新增于 2026-12-13。目标导航仓库为 [LC-RoboMaster/LCRM_Navigation](https://github.com/LC-RoboMaster/LCRM_Navigation)，按甲方指定的 **dev_new_urdf** 分支检查，基线 [`83824fc`](https://github.com/LC-RoboMaster/LCRM_Navigation/tree/83824fccd82cd0318e0c1d0cd286a5fb1fa609d4)。本次只修改扫描仪电脑端；导航源码、驱动、Point-LIO 和手机 APK 均未修改。
 
 输入可以是项目完整 `map.pcd`、DUFOMap 的 `static_map.pcd` 或其他保持米制坐标的完整 PCD。三维导出只做刚体坐标变换，不增加降采样、平滑或位姿优化；过滤无效数值，显式指定 XY 裁剪时同时裁剪三维和二维。界面 12 万点预览上限不影响导出。
 
@@ -11,7 +11,7 @@
 3. 推荐先在三维地图的地面上 **Ctrl＋左键** 拾取一点，界面显示其 XYZ。点击左侧 **导出导航地图…**，确认完整输入文件和新的导出目录；同一 PCD 的拾取高度会自动填入地面设置。
 4. 在“地图与地面”设置分辨率、地面高度、障碍高度和净空。近水平单层场景可先自动估计地面；已知地面 Z 时关闭自动模式手动填写。这里的地面 Z 是应用地图旋转后、平移前的高度。
 5. “坐标与机器人”页可设置地图 Roll / Pitch / Yaw 和 XY 偏移。通常先保留零值，沿用手持初始化的 XY 原点。已重力对齐的地图不要再套用机器人雷达安装倾角。修改旋转角后，再点“使用已拾取地面”，会按新旋转重新计算该点的地面 Z。
-6. 默认 TF 快照已从导航实际模型提取。实际机器人安装或活动关节位置不同，导入实际展开的 URDF，并填写关节位置 JSON（角度为 rad）。原始 SDF/xmacro 先用导航已有工具展开成 URDF。
+6. 机器人参考模型已换成该分支的 lc_sentry2027。URDF 和关节位置只用于核对机器人 TF，不参与整张地图的坐标变换；通常直接保留附带参考即可。原始 LiDAR 使用 front_mid360，Point-LIO 的 body 使用 mid360_imu。
 7. 点击“生成导航地图”。处理在后台线程执行，状态条显示进度。导出与采集互斥；关闭软件会请求取消导出，原始地图不变。
 8. 结果窗口显示二维预览：黑色障碍、白色已观测地面、灰色未知。检查墙面、低障碍、台阶和空洞。成功的项目导出记录在项目清单，`map_frame.pcd` 可从项目 PCD 列表再次打开。
 
@@ -19,17 +19,19 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `scan.pcd` | 兼容当前 LCRM GICP 加载外参的完整三维地图 |
-| `map_frame.pcd` | 最终 map 坐标中的完整三维地图，用于叠加和坐标检查 |
+| `scan.pcd` | 直接给 dev_new_urdf GICP 加载的 map 坐标完整三维地图 |
+| `map_frame.pcd` | 与 scan.pcd 内容完全相同的三维查看副本，可与二维图直接叠加 |
 | `map.pgm` / `map.yaml` | 配套 Nav2 栅格及分辨率、左下角原点、阈值 |
 | `navigation_export.json` | 完成状态、输入、参数、变换矩阵、URDF 摘要、关节位置、统计 |
-| `robot.urdf` | 本次实际使用的机器人 TF 快照 |
+| `robot.urdf` | lc_sentry2027 的机器人 TF 参考快照，不变换世界地图 |
 | `run_navigation.sh` | 向现有导航 launch 传入地图路径，不修改导航文件 |
 | `README.md` / `LCRM_Navigation-LICENSE.txt` | 离线使用说明、来源与许可 |
 
+**旧版 schema_version=1 导出针对 main 分支，不能直接给 dev_new_urdf 使用。** 请从原始项目 map.pcd、清理后的地图或旧包的 map_frame.pcd 重新导出；不要把旧 scan.pcd 当成原始地图输入。新报告为 schema_version=2，兼容标识为 lcrm-dev_new_urdf-map-v2。
+
 输出目录必须尚不存在，拒绝覆盖。报告只有 `state=completed` 才表示整套产物可用；失败或取消记录 `failed` 并清理临时文件。将整个目录复制到机器人；YAML 图片路径与启动脚本使用相对路径。报告中的历史绝对路径用于追溯，复制后不自动改写。
 
-机器人上使用：
+机器人端应先切到并构建 `LCRM_Navigation` 的 **dev_new_urdf** 分支，再 source 该工作空间。使用：
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -41,39 +43,49 @@ bash /home/robot/maps/site-01/run_navigation.sh
 
 ```bash
 ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-  slam:=False \
+  robot_name:=lc_sentry2027 slam:=False \
   map:=/home/robot/maps/site-01/map.yaml \
   prior_pcd_file:=/home/robot/maps/site-01/scan.pcd
 ```
 
 不需要把地图塞回导航源码后重新编译，也不需要执行旧 `cp_map_data.sh`。其他导航参数可追加到 `run_navigation.sh`。
 
-## 为什么需要两份三维点云
+## 坐标处理：整张地图与机器人安装关系分开
 
-手持地图世界坐标为 S，最终导航坐标为 M。设用户选择的地图变换为 B：
+手持地图的世界坐标为 S，最终导航地图为 M。用户只对地图选择一次刚体变换 B：
 
 ```text
 p_map = B p_scan
       = Rz(yaw) Ry(pitch) Rx(roll) p_scan + [offset_x, offset_y, -ground_z]
+p_scan_pcd = p_map
 ```
 
-界面/CLI 地图旋转角为度，URDF origin.rpy 和活动关节角为弧度。自动地面在旋转后估计，使选定地面移到 map.z=0。手持 XY 原点和地图朝向可以任意，机器人不必在同一位置开机。
+地图旋转角在界面/CLI 中为度，URDF origin.rpy 与关节角为 rad。选定地面平移到 map.z=0；手持初始化的 XY 原点和朝向可以保留。机器人不必在手持初始化位置开机，GICP 计算 map→odom 对应关系。
 
-当前导航的 `small_gicp_relocalization::loadGlobalMap` 读取 PCD 后，会查询 `base_frame <- lidar_frame` 的 TF，并对整张点云左乘该变换。记这个机器人外参为 A。本工具据此输出：
+**dev_new_urdf 的 loadGlobalMap 原样加载 PCD，不预乘机器人安装外参。** 导航本身通过 pcd_map_saver 累积已在 odom 中的 registered_scan，与二维图同帧；扫描仪导出也遵守同一个约定：scan.pcd、map_frame.pcd 和二维图直接共用 map 坐标。三维文件保留两个名称便于既有工作流使用，内容完全一致，可以任选其一检查三维/二维叠加。
 
-| 数据 | 坐标表达 |
+| 报告字段 | 含义 |
 | --- | --- |
-| 二维地图、`map_frame.pcd` | `B p_scan` |
-| `scan.pcd` 文件中的点 | `A^-1 B p_scan` |
-| GICP 内部最终加载的点 | `A (A^-1 B p_scan) = B p_scan` |
+| T_map_input / T_pcd_input | 同一个地图变换 B |
+| T_map_pcd_runtime | 单位阵：导航直接加载地图，不预变换 |
+| T_robot_base_body | 参考 URDF 中 base_footprint→mid360_imu 的变换，不参与世界地图转换 |
+| navigation_branch / navigation_commit | dev_new_urdf / 83824fccd82cd0318e0c1d0cd286a5fb1fa609d4 |
+| robot.source | 模型来源路径、分支、提交与原始 blob |
 
-这是兼容当前导航加载逻辑的补偿，不是把世界地图附着到运动中的雷达上。**不要把 map_frame.pcd 直接交给当前导航的 prior_pcd_file**，否则会重复应用安装外参；也不要单独旋转/移动 PGM。若将来导航改成直接读取 map 坐标点云，应改用 `map_frame.pcd` 并重新核对加载约定。
+之前针对 main 的实现采用 A^-1 B 预补偿，不适用于本分支。不能只改旧包清单中的分支名称，必须重新导出。原始 PCD 始终未被修改。
 
-导航默认由 `robot_state_publisher_launch.py` 选择 `lc2025_sentry_robot.sdf.xmacro`，再转换成 URDF；不是 `lc_robot_description/urdf/robot_description.urdf` 那份所有安装位姿为零的示例。随扫描仪附带的是实际模型的 TF 关节链，不需要网格、惯量和碰撞模型。
+## 机器人模型与 TF
 
-默认零位 `base_footprint <- front_mid360` 为平移 `[-0.2, 0.1, 0.543] m`、单位旋转，高度来自 `0.077+0.026+0.44`。这是所检查模型的结果，不是所有 MID360 机器人的通用外参。两个 yaw 关节默认零位；报告列出隐式取零的关节。**GICP 启动时的实际 TF 必须与导出记录相同。**
+随软件附带 `src/lc_robot_description/urdf/lc_sentry2027.urdf` 的 TF 子集，原始关节 origin/axis 不变，仅省略网格和惯量。相关链为：
 
-URDF 只能描述机器人内部安装，不能推断手持高度、扫描员位置或建筑绝对坐标。手持地面基准由点云及用户设置决定。
+- base_footprint → base_link → yaw_link → lidar_fixed_link → mid360_link → mid360_imu。
+- front_mid360 与 mid360_link 重合，供原始 LiDAR 使用；gimbal_yaw 与 yaw_link 重合。
+- Point-LIO 的 body 是 mid360_imu。新模型覆盖文件把 loam_interface、sensor_scan_generation 和 GICP 的 lidar_frame 参数统一为 mid360_imu。
+- 活动关节名为 yaw_joint；默认参考零位，实际导航由 serial/gimbal_joint_state 提供反馈。
+
+模型包含约 22° 安装倾斜、180° 雷达方向和 LiDAR/IMU 小偏移；不会再使用旧模型的 [-0.2,0.1,0.543] m 外参。报告中的零位变换只是机器人参考，扫描时的手持高度与建筑世界原点仍由地图地面和用户设置决定。改变参考关节角不得让整张世界地图旋转。
+
+导航中的 loam_interface 用首帧姿态计算 odom 与 LIO 世界系的重定基，pcd_map_saver 保存该 odom 下的点云。它处理的是机器人在线 TF；不能把这个机器人启动变换直接套到手持地图上。世界地图和机器人之间的剩余刚体关系由 GICP 的 map→odom 估计。
 
 ## 二维地图算法与参数
 
@@ -124,27 +136,26 @@ cd ~/Code/HBUT2025_rm_vision/lidar_scanner
 
 高级参数：`--roll-deg`、`--pitch-deg`、`--offset-x`、`--offset-y`、`--ground-band`、`--ground-tolerance`、`--ground-quantile`、`--terrain-cell`、`--minimum-ground-points`、`--minimum-obstacle-points`、`--max-step-height`、`--ground-fill-radius`、`--padding`。`--bounds XMIN YMIN XMAX YMAX` 在最终 map 坐标裁剪 XY，同时影响三维和二维。角度先旋转，再平移。
 
-自定义机器人可传 `--robot-urdf /实际机器人.urdf --base-frame base_footprint --lidar-frame front_mid360`，非零关节传 `--joint gimbal_yaw_joint=0.2`，可重复，角度为 rad。支持普通 fixed/revolute/continuous/prismatic 关节链；mimic、floating 或未展开 xacro 需先转成实际静态 URDF。
+自定义机器人 TF 参考可传 `--robot-urdf /实际机器人.urdf --base-frame base_footprint --lidar-frame mid360_imu`，非零关节传 `--joint yaw_joint=0.2`，可重复，角度为 rad。这些选项只更改参考信息，不改变导出点云或二维图。支持普通 fixed/revolute/continuous/prismatic 关节链；mimic、floating 或未展开 xacro 需先转成实际静态 URDF。
 
 栅格最多 1200 万格、地面统计最多 3200 万 bin 单元；超出会报错，需裁剪、增大栅格/地形单元或减小地面范围。binary PCD 分块读取，三维点数不受预览预算影响；压缩 PCD 展开长度限 512 MiB，超过时先转换为 binary PCD。不要用抽稀预览替代全量输入。
 
-## 当前 GICP 的初始化边界
+## 当前 GICP 的运行方式与初始化
 
-当前代码从单位阵附近开始局部匹配，首次收敛后更新 map->odom 并停止注册定时器；没有任意出生点全局搜索，也没有对“收敛但错误”的结果做完整检查。虽然订阅 initialpose，但首次收敛后点击初始位置不会重新执行那次 GICP。第一次应在已知初值附近验证，错误锁定需重启定位。任意位置启动需要导航端另加全局初始化或重定位触发机制，本次按要求不改导航。
+该分支默认 continuous_relocalization=true，以 0.5 s 间隔持续匹配、最多 10 次迭代，并以上次结果作为下一次初值。也可以在导航启动参数中设置 continuous_relocalization:=False 切为单次模式。默认持续模式下不会在首次收敛后停止，initialpose 可以更新初始位姿后继续匹配。
 
-先在 RViz 叠加静态二维图、实时云和机器人 TF，确认墙面、地面高度和目标点对应，再进行导航。合成验证不能替代实际重定位成功率、地图精度或可通行性实测。
+持续匹配仍是局部 GICP，不是任意出生点全局检索。首次定位应提供合理初值，可在 RViz 设置位置和朝向；随后检查实际点云/静态地图重合情况。不要把“持续定位”理解为必然能从任意错误初值找回地图。
+
+先在 RViz 叠加二维地图、实时点云和机器人 TF，检查墙面、地面高度和目标点对应后再导航。合成验证不替代实际定位成功率、地图精度与可通行性验收。
 
 ## 验证
 
-- `test_navigation_export.py`：16 项，覆盖完整点数与强度、旋转安装外参、地图变换、真实模型链与关节、地面估计、小面积地面与大天花板、缺少地面的拒绝行为、原点与上下翻转、未知阈值、障碍阻止补洞、裁剪、损坏文件、取消、拒绝覆盖和后台异步索引。
+- `test_navigation_export.py`：18 项，覆盖完整点数与强度、map 坐标直接加载、改变机器人关节不得转动整图、地图变换、真实模型链与关节、地面估计、小面积地面与大天花板、缺少地面的拒绝行为、原点与上下翻转、未知阈值、障碍阻止补洞、裁剪、损坏文件、取消、旧版输入拒绝、启动环境分支检查、拒绝覆盖和后台异步索引。
 - Qt smoke：实际 Ctrl＋左键拾取三维地面、打开导出对话框、生成导航包并读取 PGM 预览，同时保留扫描、保存、回放、定位和 PCD 查看检查。
-- `scripts/test_navigation_ros.py`：真实 Humble robot_state_publisher 产生倾斜安装 TF，真实 PCL 加载并变换点云，真实 Nav2 map_server 加载 PGM/YAML；核对全部 free/occupied/unknown 格数、原点与目标坐标。
+- `scripts/test_navigation_ros.py`：真实 Humble robot_state_publisher 产生 lc_sentry2027 的非零 yaw 参考 TF，真实 PCL 按 dev_new_urdf 原样加载 map 点云，真实 Nav2 map_server 加载 PGM/YAML；核对全部 free/occupied/unknown 格数、原点与目标坐标，确保安装倾角不被重复应用。
 
 ```bash
 ./scripts/test_backend.sh
 source install/setup.bash
 ROS_DOMAIN_ID=80 /usr/bin/python3 scripts/test_navigation_ros.py
 ```
-
-
-最终运行时代码基线为 [`8532201`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/85322012e409f5a8990a152ea45bf59c6a7720db)。[完整 CI 已通过](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299)：87 项后台测试、Qt 地面拾取/导出/预览、既有 Point-LIO/MCAP 流程及真实机器人 TF、PCL、Nav2 map_server 检查。[验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299/artifacts/16662097710)含界面截图、导航地图和验收报告。详见[交付记录](06_delivery_report.md)。

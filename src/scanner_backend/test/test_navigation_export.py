@@ -2,6 +2,7 @@
 from dataclasses import replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -69,18 +70,25 @@ class NavigationExportTests(unittest.TestCase):
 
     def test_default_urdf_comes_from_actual_navigation_chain_not_dummy_urdf(self):
         transform, info = robot_transform()
-        np.testing.assert_allclose(transform[:3, 3], [-.2, .1, .077+.026+.44], atol=1e-12)
-        np.testing.assert_allclose(transform[:3, :3], np.eye(3))
+        expected = np.eye(4)
+        for xyz, angles in [([0,0,.0513],[0,0,0]), ([0,0,.0573],[0,0,-.043174]),
+                            ([0,-.1471,.075678],[.38397,0,0]), ([0,0,.047],[0,0,np.pi]),
+                            ([.011,.02329,-.04412],[0,0,0])]:
+            local = np.eye(4); local[:3,:3]=rpy_matrix(*angles); local[:3,3]=xyz
+            expected = expected @ local
+        np.testing.assert_allclose(transform, expected, atol=1e-12)
         self.assertTrue(info['bundled_snapshot'])
-        self.assertEqual(set(info['implicit_zero_joints']), {'gimbal_yaw_joint', 'gimbal_yaw_odom_joint'})
-        changed, _ = robot_transform(joint_positions={'gimbal_yaw_joint': np.pi/2})
-        np.testing.assert_allclose(changed[:3, 3], [-.1, -.2, .543], atol=1e-12)
+        self.assertEqual(info['lidar_frame'], 'mid360_imu')
+        self.assertEqual(info['source']['branch'], 'dev_new_urdf')
+        self.assertEqual(set(info['implicit_zero_joints']), {'yaw_joint'})
+        changed, _ = robot_transform(joint_positions={'yaw_joint': np.pi/2})
+        np.testing.assert_allclose(changed[:3,:3], rpy_matrix(0,0,np.pi/2) @ transform[:3,:3], atol=1e-12)
 
-    def test_tilted_robot_extrinsic_and_scanner_rotation_cancel_exactly(self):
+    def test_robot_mount_is_reference_only_and_scan_is_loaded_as_is(self):
         urdf = self.root/'tilted.urdf'
-        urdf.write_text('<robot name="r"><link name="base_footprint"/><link name="front_mid360"/>'
+        urdf.write_text('<robot name="r"><link name="base_footprint"/><link name="mid360_imu"/>'
                         '<joint name="lidar" type="fixed"><parent link="base_footprint"/>'
-                        '<child link="front_mid360"/><origin xyz=".3 -.1 .6" rpy=".1 .4 -.3"/></joint></robot>')
+                        '<child link="mid360_imu"/><origin xyz=".3 -.1 .6" rpy=".1 .4 -.3"/></joint></robot>')
         rotation = rpy_matrix(.14, -.23, .31)
         points = room()
         # Scanner input is tilted and has its origin 1.4 m above the floor.
@@ -93,11 +101,23 @@ class NavigationExportTests(unittest.TestCase):
         native = np.concatenate(list(iter_pcd_xyzi(self.output/'map_frame.pcd')))
         compatible = np.concatenate(list(iter_pcd_xyzi(self.output/'scan.pcd')))
         a = np.asarray(report['T_map_pcd_runtime'])
-        loaded_by_gicp = compatible[:, :3] @ a[:3, :3].T + a[:3, 3]
+        np.testing.assert_equal(a, np.eye(4))
+        self.assertEqual(report['prior_map_loading'], 'as_is_map_frame')
+        self.assertEqual(report['schema_version'], 2)
+        self.assertFalse(np.allclose(report['T_robot_base_body'], np.eye(4)))
+        loaded_by_gicp = compatible[:, :3]
         np.testing.assert_allclose(loaded_by_gicp, native[:, :3], atol=1e-6)
         expected = room(); expected[:, :2] += [3, -2]
         np.testing.assert_allclose(native, expected, atol=1e-6)
         np.testing.assert_allclose(a @ np.asarray(report['T_pcd_input']), report['T_map_input'], atol=1e-12)
+        self.assertEqual((self.output/'scan.pcd').read_bytes(), (self.output/'map_frame.pcd').read_bytes())
+
+    def test_changing_yaw_joint_does_not_rotate_complete_world_map(self):
+        first=self.export(joint_positions={'yaw_joint':0.})
+        second=export_navigation(self.source,self.root/'yaw_changed',self.options,joint_positions={'yaw_joint':1.2})
+        self.assertFalse(np.allclose(first['T_robot_base_body'],second['T_robot_base_body']))
+        self.assertEqual((self.output/'scan.pcd').read_bytes(),(self.root/'yaw_changed/scan.pcd').read_bytes())
+        self.assertEqual((self.output/'map.pgm').read_bytes(),(self.root/'yaw_changed/map.pgm').read_bytes())
 
     def test_pgm_origin_vertical_flip_free_occupied_unknown_and_overhead(self):
         report = self.export()
@@ -120,6 +140,14 @@ class NavigationExportTests(unittest.TestCase):
         self.assertEqual(image[image.shape[0]-1-grid_y, grid_x], 0)
         self.assertIn('prior_pcd_file:=$bundle/scan.pcd', (self.output/'run_navigation.sh').read_text())
         subprocess.run(['bash', '-n', str(self.output/'run_navigation.sh')], check=True)
+        fake_bin=self.root/'fake_bin'; fake_bin.mkdir()
+        ros=fake_bin/'ros2'
+        ros.write_text('#!/usr/bin/env python3\nprint('+repr(str(self.root/'old_nav_share'))+')\n')
+        ros.chmod(0o755)
+        launched=subprocess.run(['bash',str(self.output/'run_navigation.sh')],
+            env={**os.environ,'PATH':str(fake_bin)+':/usr/bin:/bin'},capture_output=True,text=True)
+        self.assertEqual(launched.returncode,2)
+        self.assertIn('dev_new_urdf',launched.stderr)
 
     def test_auto_floor_uses_low_horizontal_coverage_peak(self):
         data = room()
@@ -191,10 +219,21 @@ class NavigationExportTests(unittest.TestCase):
         self.assertEqual(old_report, (self.output/'navigation_export.json').read_bytes())
         self.assertEqual(before, hashlib.sha256(self.source.read_bytes()).hexdigest())
 
+    def test_rejects_old_main_scan_input_but_accepts_old_map_frame(self):
+        legacy=self.root/'legacy'; legacy.mkdir()
+        (legacy/'navigation_export.json').write_text(json.dumps({'schema_version':1,'state':'completed'}))
+        for name in ['scan.pcd','map_frame.pcd']:
+            (legacy/name).write_bytes(fixture_pcd(room()))
+        with self.assertRaisesRegex(ValueError,'旧版 main'):
+            export_navigation(legacy/'scan.pcd',self.output,self.options)
+        self.assertFalse(self.output.exists())
+        result=export_navigation(legacy/'map_frame.pcd',self.output,self.options)
+        self.assertEqual(result['schema_version'],2)
+
     def test_cancel_removes_partial_products_and_leaves_failed_report(self):
         cancel = [False]
         def progress(message):
-            if '补偿' in message:
+            if '统一三维/二维' in message:
                 cancel[0] = True
         with self.assertRaisesRegex(RuntimeError, '取消'):
             self.export(progress=progress, cancelled=lambda: cancel[0])
@@ -264,6 +303,7 @@ class NavigationManagerTests(unittest.TestCase):
                 self.assertEqual(exported[0]['state'], 'completed')
                 info = manager.project_info(project['id'])
                 self.assertEqual(len(info['navigation_exports']), 1)
+                self.assertEqual(info['navigation_exports'][0]['compatibility_profile'],'lcrm-dev_new_urdf-map-v2')
                 self.assertTrue(any('导航地图' in item['name'] for item in info['pcd_files']))
             finally:
                 manager.close()

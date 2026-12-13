@@ -125,9 +125,11 @@ v0.1 首次交付的最后一笔提交仅补充本文、README 截图及来源�
 截图中的退出码 2 本身不能证明 MCAP 插件缺失；应以 recorder.log 中的参数或插件错误为依据，按部署文档补齐依赖并新建项目重试。
 
 
-### 机器人导航地图导出 · 2026-12-13
+### 机器人导航地图导出 · 2026-12-13（早期 main 适配，已被 dev_new_urdf 修正取代）
 
-运行时代码验证基线：[`8532201`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/85322012e409f5a8990a152ea45bf59c6a7720db)。[完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299)，[验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299/artifacts/16662097710)。
+**本节为历史验证，不能用于当前 dev_new_urdf 分支。** main 的加载外参补偿与单次定位描述已被修正；旧包需重新导出，当前方法见[导航导出说明](10_navigation_export.md)。
+
+历史运行时代码验证基线：[`8532201`](https://github.com/Spaaaace-yyj/lidar_scanner/commit/85322012e409f5a8990a152ea45bf59c6a7720db)。[完整 CI 通过记录](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299)，[验证产物](https://github.com/Spaaaace-yyj/lidar_scanner/actions/runs/49080815299/artifacts/16662097710)。
 
 新增 Qt 导航地图导出、Ctrl＋左键三维地面拾取、地面/净空/地图旋转设置、PGM 预览；输出兼容当前 LCRM 的 scan.pcd、最终 map_frame.pcd、PGM/YAML、变换和机器人 TF 快照、启动脚本。采用导航实际 lc2025_sentry_robot 的关节链，兼容 GICP 加载时再次应用安装外参的行为。只修改扫描仪仓库，导航基线仍为 cb60df3，手机 APK 无需更新。
 

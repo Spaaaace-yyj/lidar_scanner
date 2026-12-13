@@ -10,8 +10,8 @@
 | `src/livox_ros_driver2` | [Livox-SDK/livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2) | [LICENSE.txt](src/livox_ros_driver2/LICENSE.txt)，含 Livox、RapidJSON、ROS 组件声明 |
 | `src/livox_ros_driver2/Livox-SDK2` | [Livox-SDK/Livox-SDK2](https://github.com/Livox-SDK/Livox-SDK2) 随已有包提供的头文件及 amd64 / arm64 库 | 保留随 Livox 驱动的协议、头文件声明及 SDK 使用条款 |
 | Qt / VTK / ROS 2 / NumPy / PCL / Eigen / glog | 系统依赖，各官方项目 | 各自协议，分发二进制时一并满足其要求 |
-| `src/scanner_backend/config/lcrm_navigation.urdf` | [LC-RoboMaster/LCRM_Navigation](https://github.com/LC-RoboMaster/LCRM_Navigation/tree/cb60df3f905040ab4743570debcb2489389d4853) 的 `lc2025_sentry_robot.sdf.xmacro`、`rm25_example_robot.def.xmacro`、`mid360/model.sdf.xmacro`；模型上游为 [SMBU-PolarBear-Robotics-Team/pb2025_robot_description](https://github.com/SMBU-PolarBear-Robotics-Team/pb2025_robot_description) | Apache-2.0；只提取 TF 关节链，保留[许可证副本](src/scanner_backend/config/LCRM_Navigation-LICENSE.txt)，生成的导航包也附带该许可 |
+| `src/scanner_backend/config/lcrm_navigation.urdf` | [LC-RoboMaster/LCRM_Navigation 的 dev_new_urdf 分支](https://github.com/LC-RoboMaster/LCRM_Navigation/tree/83824fccd82cd0318e0c1d0cd286a5fb1fa609d4) 中 `src/lc_robot_description/urdf/lc_sentry2027.urdf`，保留 SolidWorks to URDF Exporter / Stephen Brawner 导出来源标识 | Apache-2.0；只提取原参数不变的 TF 关节链，省略网格与惯量，保留[许可证副本](src/scanner_backend/config/LCRM_Navigation-LICENSE.txt)，导航包也附带许可。URDF 仅用于机器人 TF 参考，不变换世界地图 |
 
-离线导航栅格化参考同一导航基线 `terrain_analysis`（源文件声明 Copyright 2025 Lihan Chen，Apache-2.0）的邻域地面分位数与相对高度判障思路，由扫描仪实现独立离线版本，没有复制或运行原 ROS 节点，也未修改导航仓库。坐标兼容依据其 `small_gicp_relocalization::loadGlobalMap` 的实际加载外参逻辑，详见[导航导出说明](docs/10_navigation_export.md)。
+离线导航栅格化参考该分支 `terrain_analysis`（源文件声明 Copyright 2025 Lihan Chen，Apache-2.0）的邻域地面分位数与相对高度判障思路，由扫描仪实现独立离线版本，没有复制或运行原 ROS 节点，也未修改导航仓库。坐标约定依据 `dev_new_urdf` 的 `small_gicp_relocalization::loadGlobalMap`：PCD 在 map 坐标下直接加载，不做安装外参预变换。详见[导航导出说明](docs/10_navigation_export.md)。
 
 v0.1 新增 `scanner_backend`、`scanner_ui`、scripts、文档与测试。Point-LIO 仅增加可配置保存 / 日志目录、保存服务、原子 PCD 与退出集成。Agras 的原协议解析沿用既有版本，消息类型保持为官方 livox_ros_driver2。再分发时保留随包组件的原始许可文本。
