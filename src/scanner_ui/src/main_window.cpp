@@ -177,6 +177,10 @@ void MainWindow::buildUi() {
   });
   exportNavigation_=button("导出导航地图…", "exportNavigation"); side->addWidget(exportNavigation_);
   connect(exportNavigation_,&QPushButton::clicked,this,&MainWindow::exportNavigation);
+  processPcd_=button("点云整理与地面校正…", "processPcd"); side->addWidget(processPcd_);
+  connect(processPcd_,&QPushButton::clicked,this,&MainWindow::processPcd);
+  cancelProcessing_=button("取消离线点云处理", "cancelProcessing"); side->addWidget(cancelProcessing_);
+  connect(cancelProcessing_,&QPushButton::clicked,this,[this]{client_->call("pcd.process.cancel");});
   auto *settings = button("设备与存储设置", "settings"); side->addWidget(settings);
   connect(settings,&QPushButton::clicked,this,&MainWindow::settings);
   horizontal->addWidget(sidebar);
@@ -257,6 +261,8 @@ void MainWindow::handleEvent(const QString &event,const QJsonValue &data) {
   else if (event=="log") logs_->appendPlainText(object["time"].toString()+" ["+object["source"].toString()+"] "+object["text"].toString());
   else if (event=="exported") { banner_->setText("工程已导出到："+object["path"].toString()); banner_->show(); }
   else if (event=="navigation.exported") { navigationResult_=object; showNavigationResult(object); }
+  else if (event=="pcd.processed") { processingResult_=object; showProcessingResult(object); }
+  else if (event=="pcd.processing_cancelled") { banner_->setText(object["message"].toString()); banner_->show(); }
   else if (event=="pcd.loaded") {
     pcdLoaded_=true;
     currentPcdPath_=object["path"].toString();
@@ -283,7 +289,8 @@ void MainWindow::updateStatus(const QJsonObject &value) {
   const QMap<QString,QString> operations{{"driver_start","连接雷达"},{"driver_stop","停止雷达"},
     {"driver_restart","重启雷达"},{"scan_start","准备建图"},{"scan_stop","保存项目"},
     {"fault_save","保存故障前数据"},{"export","导出项目"},{"load_pcd","读取点云"},
-    {"open_replay","打开回放"},{"shutdown","保存并退出"},{"navigation_export","导出导航地图"}};
+    {"open_replay","打开回放"},{"shutdown","保存并退出"},{"navigation_export","导出导航地图"},
+    {"pcd_process","点云整理与地面校正"}};
   phase_->setText(phaseName(value["state"].toString())+(busy?"  /  "+operations.value(value["operation"].toString(),"处理中"):QString()));
   startDriver_->setEnabled(available&&!busy&&!running);
   stopDriver_->setEnabled(available&&!busy&&running&&!active);
@@ -294,6 +301,9 @@ void MainWindow::updateStatus(const QJsonObject &value) {
   replay_->setEnabled(available&&!active&&!busy&&project_["has_replay"].toBool());
   openPcd_->setEnabled(available&&!active&&!busy&&pcdFiles_->count()>0);
   exportNavigation_->setEnabled(available&&!active&&!busy);
+  processPcd_->setEnabled(available&&!active&&!busy);
+  cancelProcessing_->setVisible(value["operation"].toString()=="pcd_process");
+  cancelProcessing_->setEnabled(available&&value["operation"].toString()=="pcd_process");
   const bool replay=value["state"].toString()=="replaying";
   for (QWidget *widget : QList<QWidget *>{play_,speed_,slider_}) widget->setEnabled(available&&replay&&!busy);
   lidarRate_->setText(QString::number(value["rates"].toObject()["lidar_hz"].toDouble(),'f',1));
@@ -301,7 +311,8 @@ void MainWindow::updateStatus(const QJsonObject &value) {
   points_->setText(QString::number(active?value["point_count"].toDouble():project_["point_count"].toDouble(),'f',0));
   duration_->setText(clockText(active?value["duration"].toDouble():project_["duration"].toDouble()));
   disk_->setText(QString::number(value["free_bytes"].toDouble()/(1024.0*1024*1024),'f',1));
-  if (!value["navigation_progress"].toString().isEmpty()) { banner_->setText(value["navigation_progress"].toString()); banner_->show(); }
+  if (!value["processing_progress"].toString().isEmpty()) { banner_->setText(value["processing_progress"].toString()); banner_->show(); }
+  else if (!value["navigation_progress"].toString().isEmpty()) { banner_->setText(value["navigation_progress"].toString()); banner_->show(); }
   else if (!value["error"].toString().isEmpty()) { banner_->setText(value["error"].toString()); banner_->show(); }
   else if (!value["ros_error"].toString().isEmpty()) { banner_->setText(value["ros_error"].toString()); banner_->show(); }
   else if (available) banner_->hide();
@@ -343,6 +354,101 @@ void MainWindow::createProject() {
   if (ok) client_->call("project.create",{{"name",name}});
 }
 
+void MainWindow::processPcd() {
+  QDialog dialog(this); dialog.setObjectName("processingDialog"); dialog.setWindowTitle("点云整理与地面校正"); dialog.resize(760,720);
+  auto *layout=new QVBoxLayout(&dialog);
+  auto *intro=new QLabel("完整 PCD → 体素平均 → 离群过滤 → 可选表面收薄 → 选定地面平面校正。结果另存，原项目保留。");
+  intro->setWordWrap(true); layout->addWidget(intro);
+  auto *scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
+  auto *panel=new QWidget; auto *form=new QFormLayout(panel); form->setSpacing(12); scroll->setWidget(panel); layout->addWidget(scroll,1);
+  auto number=[](double low,double high,double value,double step=0.01,int decimals=3) {
+    auto *spin=new QDoubleSpinBox; spin->setRange(low,high); spin->setDecimals(decimals); spin->setSingleStep(step); spin->setValue(value); return spin;
+  };
+  const auto current=status_["pcd_path"].toString();
+  auto *source=new QLineEdit(current.isEmpty()?pcdFiles_->currentData().toString():current); source->setObjectName("processingInput");
+  const auto name="clean_"+QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz");
+  const bool completedProject=project_["status"].toString()=="completed" || project_["status"].toString()=="interrupted";
+  auto *output=new QLineEdit((completedProject?project_["path"].toString()+"/processing":QDir::homePath()+"/LidarScannerProcessedMaps")+"/"+name);
+  auto *inputRow=new QHBoxLayout; inputRow->addWidget(source,1); auto *browseInput=button("选择 PCD","processingBrowseInput"); inputRow->addWidget(browseInput);
+  auto *outputRow=new QHBoxLayout; outputRow->addWidget(output,1); auto *browseOutput=button("选择父目录","processingBrowseOutput"); outputRow->addWidget(browseOutput);
+  connect(browseInput,&QPushButton::clicked,&dialog,[this,source] {
+    const auto path=QFileDialog::getOpenFileName(this,"选择完整点云",source->text(),"点云文件 (*.pcd)"); if (!path.isEmpty()) source->setText(path);
+  });
+  connect(browseOutput,&QPushButton::clicked,&dialog,[this,output,name] {
+    const auto path=QFileDialog::getExistingDirectory(this,"选择结果父目录",QFileInfo(output->text()).absolutePath()); if (!path.isEmpty()) output->setText(path+"/"+name);
+  });
+  const bool hasPicked=pickedPoint_.size()==3 && !pickedPcdPath_.isEmpty() && QFileInfo(pickedPcdPath_).canonicalFilePath()==QFileInfo(source->text()).canonicalFilePath();
+  auto *voxel=number(.5,50.,2.,.5,2); voxel->setObjectName("processingVoxelCm");
+  auto *outliers=new QCheckBox("过滤孤立噪声点"); outliers->setChecked(true);
+  auto *ratio=number(.5,10.,2.,.1,2); auto *meanK=new QSpinBox; meanK->setRange(4,128); meanK->setValue(20);
+  auto *smoothing=new QCheckBox("温和收薄局部平面（不合并建图重影）"); smoothing->setChecked(true);
+  auto *strength=number(.05,1.,.5,.05,2); auto *smoothRadius=number(3,100,18.,1,1); auto *maximumMove=number(.1,5.,2.,.1,2);
+  auto *level=new QCheckBox("拟合已拾取地面，将整张点云校正到 Z=0"); level->setObjectName("processingLevelGround"); level->setChecked(hasPicked); level->setEnabled(hasPicked);
+  auto *seed=new QLabel; seed->setWordWrap(true);
+  auto updateSeed=[this,source,level,seed] {
+    const bool valid=pickedPoint_.size()==3 && !pickedPcdPath_.isEmpty() && QFileInfo(pickedPcdPath_).canonicalFilePath()==QFileInfo(source->text()).canonicalFilePath();
+    level->setEnabled(valid);
+    if (!valid) level->setChecked(false);
+    seed->setText(valid?QString("原图拾取点：(%1, %2, %3) m").arg(pickedPoint_[0].toDouble(),0,'f',3).arg(pickedPoint_[1].toDouble(),0,'f',3).arg(pickedPoint_[2].toDouble(),0,'f',3):"未拾取该文件的地面。先关闭窗口，在三维地面上 Ctrl＋左键拾取；当前可仅降采样和滤波。");
+  };
+  updateSeed(); connect(source,&QLineEdit::textChanged,&dialog,[updateSeed](const QString &){updateSeed();});
+  auto *radius=number(.3,20.,2.,.1); auto *distance=number(.3,15.,3.,.5,2); auto *tilt=number(1,60,45,1,1);
+  for (auto *widget : {static_cast<QWidget*>(radius),static_cast<QWidget*>(distance),static_cast<QWidget*>(tilt)}) {
+    widget->setEnabled(level->isChecked()); connect(level,&QCheckBox::toggled,widget,&QWidget::setEnabled);
+  }
+  connect(outliers,&QCheckBox::toggled,ratio,&QWidget::setEnabled); connect(outliers,&QCheckBox::toggled,meanK,&QWidget::setEnabled);
+  for (auto *widget : {strength,smoothRadius,maximumMove}) connect(smoothing,&QCheckBox::toggled,widget,&QWidget::setEnabled);
+  form->addRow("完整输入点云",inputRow); form->addRow("新的结果目录",outputRow);
+  form->addRow("体素边长 / cm",voxel); form->addRow(outliers); form->addRow("邻域点数",meanK); form->addRow("离群标准差倍数",ratio);
+  form->addRow(smoothing); form->addRow("收薄强度",strength); form->addRow("平滑邻域半径 / cm",smoothRadius); form->addRow("最大单点调整 / cm",maximumMove);
+  form->addRow(level); form->addRow(seed); form->addRow("地面拟合半径 / m",radius); form->addRow("平面距离容差 / cm",distance); form->addRow("允许原图地面倾角 / °",tilt);
+  auto *note=new QLabel("请选现实中平整、开阔的地面，避开墙脚、台阶和坡道转折。整图只做一次刚体旋转和平移，其他坡道保留相对坡度。收薄只处理局部平面并限制位移；建图重影需另行定位/轨迹优化。稀疏区域或细结构被误删时可关闭离群过滤或收薄。");
+  note->setWordWrap(true); note->setObjectName("muted"); form->addRow(note);
+  auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel); buttons->setObjectName("processingButtons");
+  buttons->button(QDialogButtonBox::Save)->setText("处理并另存"); buttons->button(QDialogButtonBox::Cancel)->setText("取消"); layout->addWidget(buttons);
+  connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+    if (source->text().trimmed().isEmpty() || output->text().trimmed().isEmpty()) { QMessageBox::warning(&dialog,"缺少路径","请选择完整 PCD 和新的输出目录。"); return; }
+    dialog.accept();
+  });
+  connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+  if (dialog.exec()!=QDialog::Accepted) return;
+  QJsonObject options{{"voxel_size",voxel->value()/100.},{"remove_outliers",outliers->isChecked()},
+    {"mean_k",meanK->value()},{"std_ratio",ratio->value()},{"planar_smoothing",smoothing->isChecked()},
+    {"smooth_strength",strength->value()},{"smooth_radius",smoothRadius->value()/100.},{"smooth_max_move",maximumMove->value()/100.},
+    {"level_ground",level->isEnabled()&&level->isChecked()},{"ground_radius",radius->value()},{"plane_distance",distance->value()/100.},{"max_ground_tilt",tilt->value()}};
+  if (level->isEnabled()&&level->isChecked()) options["seed"]=pickedPoint_;
+  QJsonObject params{{"pcd",source->text().trimmed()},{"output",output->text().trimmed()},{"options",options}};
+  if (project_["status"].toString()=="completed" || project_["status"].toString()=="interrupted") params["id"]=project_["id"];
+  processingResult_={}; client_->call("pcd.process",params);
+}
+
+void MainWindow::showProcessingResult(const QJsonObject &result) {
+  auto *dialog=new QDialog(this); dialog->setAttribute(Qt::WA_DeleteOnClose); dialog->setObjectName("processingResultDialog");
+  dialog->setWindowTitle("点云处理完成"); dialog->resize(690,440); auto *layout=new QVBoxLayout(dialog);
+  const auto stats=result["statistics"].toObject(), plane=result["ground_plane"].toObject();
+  auto *summary=new QLabel(QString("原始 %1 点 → 体素平均 %2 点 → 最终 %3 点\n去除无效点 %4 · 离群点 %5 · 表面调整 %6 点\n用时 %7 s；当前三维视图显示处理结果。")
+    .arg(stats["input_points"].toDouble(),0,'f',0).arg(stats["voxel_points"].toDouble(),0,'f',0).arg(stats["output_points"].toDouble(),0,'f',0)
+    .arg(stats["invalid_points_removed"].toInt()).arg(stats["outlier_points_removed"].toInt()).arg(stats["smoothed_points"].toInt())
+    .arg(result["elapsed_seconds"].toDouble(),0,'f',2));
+  summary->setWordWrap(true); layout->addWidget(summary);
+  auto *ground=new QLabel(plane.isEmpty()?"未执行地面旋转。可先查看滤波效果，再拾取地面重新处理。":
+    QString("地面校正角 %1° · 拟合支撑 %2 点 · RMS 距离 %3 mm\n选定平面已对齐 Z=0；实际回波仍保留测量厚度，没有逐点压平。")
+      .arg(plane["tilt_deg"].toDouble(),0,'f',2).arg(plane["inlier_points"].toInt()).arg(plane["rms_distance"].toDouble()*1000.,0,'f',2));
+  ground->setWordWrap(true); layout->addWidget(ground);
+  auto *detail=new QLabel(result["output"].toString()+"\n原始 PCD、录包、轨迹和项目回放保留原坐标。新结果可继续导出配套 GICP / PGM / YAML；导出时地面基准已接近 0，不要再次填写原图的负地面 Z。");
+  detail->setWordWrap(true); detail->setTextInteractionFlags(Qt::TextSelectableByMouse); layout->addWidget(detail);
+  auto *compare=new QHBoxLayout; auto *before=button("查看原图","processingBefore"); auto *after=button("查看处理后","processingAfter"); auto *patch=button("查看拟合地面片段","processingGroundPatch");
+  compare->addWidget(before); compare->addWidget(after); compare->addWidget(patch); layout->addLayout(compare);
+  connect(before,&QPushButton::clicked,this,[this,result]{client_->call("pcd.open",{{"path",result["input"]}});});
+  connect(after,&QPushButton::clicked,this,[this,result]{client_->call("pcd.open",{{"path",result["pcd"]}});});
+  patch->setEnabled(!plane.isEmpty()); connect(patch,&QPushButton::clicked,this,[this,result]{client_->call("pcd.open",{{"path",result["artifacts"].toObject()["ground_patch.pcd"]}});});
+  auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close); buttons->button(QDialogButtonBox::Close)->setText("关闭");
+  auto *folder=buttons->addButton("打开结果目录",QDialogButtonBox::ActionRole); layout->addWidget(buttons);
+  connect(folder,&QPushButton::clicked,this,[result]{QDesktopServices::openUrl(QUrl::fromLocalFile(result["output"].toString()));});
+  connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::close); dialog->show();
+  if (smoke_) dialog->grab().save(QFileInfo(smokePath_).absolutePath()+"/ui-processing-result.png");
+}
+
 void MainWindow::exportNavigation() {
   QDialog dialog(this); dialog.setObjectName("navigationExportDialog");
   dialog.setWindowTitle("导出机器人导航地图"); dialog.resize(760,680);
@@ -375,8 +481,9 @@ void MainWindow::exportNavigation() {
   };
   auto *resolution=number(.01,.5,.05); resolution->setObjectName("navigationResolution");
   const bool hasPicked=pickedPoint_.size()==3 && !pickedPcdPath_.isEmpty() && QFileInfo(pickedPcdPath_).canonicalFilePath()==QFileInfo(source->text()).canonicalFilePath();
-  auto *automatic=new QCheckBox("自动估计水平地面（单层场景）"); automatic->setChecked(!hasPicked); automatic->setObjectName("navigationAutoGround");
-  auto *ground=number(-10000,10000,hasPicked?pickedPoint_[2].toDouble():0.); ground->setEnabled(hasPicked); ground->setObjectName("navigationGroundZ");
+  const bool alreadyAligned=!processingResult_["ground_plane"].isNull() && processingResult_["state"].toString()=="completed" && QFileInfo(processingResult_["pcd"].toString()).canonicalFilePath()==QFileInfo(source->text()).canonicalFilePath();
+  auto *automatic=new QCheckBox("自动估计水平地面（单层场景）"); automatic->setChecked(!hasPicked&&!alreadyAligned); automatic->setObjectName("navigationAutoGround");
+  auto *ground=number(-10000,10000,hasPicked?pickedPoint_[2].toDouble():0.); ground->setEnabled(hasPicked||alreadyAligned); ground->setObjectName("navigationGroundZ");
   auto *groundRow=new QHBoxLayout; groundRow->addWidget(ground,1); auto *usePick=button("使用已拾取地面", "navigationUsePickedGround"); groundRow->addWidget(usePick);
   auto *seedPick=new QCheckBox("从已拾取点确定地面连通区域"); seedPick->setChecked(hasPicked); seedPick->setEnabled(hasPicked);
   seedPick->setObjectName("navigationPickedSeed");
@@ -400,11 +507,11 @@ void MainWindow::exportNavigation() {
   band->setToolTip("用于寻找接近基准 Z=0 的地面起点；坡道累计高差不受该范围限制。");
   form->addRow("输入完整 PCD",inputRow); form->addRow("新的导出目录",outputRow);
   form->addRow("二维分辨率 / m",resolution); form->addRow("地面基准",automatic);
-  form->addRow("旋转后起点地面 Z / m",groundRow); form->addRow(seedPick);
+  form->addRow("原图起点地面 Z（旋转后）/ m",groundRow); form->addRow(seedPick);
   form->addRow("起点高度搜索容差 ±m",band);
   form->addRow("地面测量容差 / m",tolerance);
   form->addRow("局部地面分位数",quantile); form->addRow("地形单元尺寸 / m",terrainCell);
-  form->addRow("最大可通行坡度 / °",slope); form->addRow("天花板绝对 Z 上限 / m",ceilingRow);
+  form->addRow("最大可通行坡度 / °",slope); form->addRow("天花板上限（地面归零后 Z）/ m",ceilingRow);
   form->addRow("最小障碍高度 / m",minimum); form->addRow("机器人净空高度 / m",maximum);
   form->addRow("最大地面台阶 / m",step); form->addRow("地面补洞距离 / m",fill);
   auto *note=new QLabel("推荐先在三维地面上 Ctrl＋左键拾取起点。起点归零后，局部分位数与法向估计沿连续坡面延伸；天花板和不连通桌面不作为可通行地面。天花板上限若启用，须留足最高坡面净空。补洞 0 表示关闭。导出后检查二维预览。");
@@ -541,7 +648,7 @@ void MainWindow::runSmokeTest(const QString &path) {
   smoke_=true; smokePath_=path; smokeClock_.start();
   auto *timer=new QTimer(this); timer->setInterval(100);
   connect(timer,&QTimer::timeout,this,[this,timer] {
-    if (smokeClock_.elapsed()>45000) { qCritical("UI smoke timed out at stage %d",smokeStage_); client_->call("shutdown"); qApp->exit(2); return; }
+    if (smokeClock_.elapsed()>75000) { qCritical("UI smoke timed out at stage %d",smokeStage_); client_->call("shutdown"); qApp->exit(2); return; }
     const auto state=status_["state"].toString(); const bool busy=!status_["operation"].toString().isEmpty();
     if (smokeStage_==0 && client_->connected()) {
       smokeStage_=1;
@@ -572,6 +679,33 @@ void MainWindow::runSmokeTest(const QString &path) {
       QApplication::sendEvent(viewport,&click);
       if (pickedPoint_.size()!=3 || std::abs(pickedPoint_[2].toDouble())>.05) { showError("三维地面拾取未获得地面坐标"); return; }
       QTimer::singleShot(0,this,[this] {
+        auto *dialog=findChild<QDialog*>("processingDialog");
+        if (!dialog) { showError("点云处理窗口未打开"); return; }
+        auto *voxel=dialog->findChild<QDoubleSpinBox*>("processingVoxelCm");
+        auto *level=dialog->findChild<QCheckBox*>("processingLevelGround");
+        auto *buttons=dialog->findChild<QDialogButtonBox*>("processingButtons");
+        if (!voxel || voxel->value()!=2. || !level || !level->isChecked() || !buttons) {
+          showError("2 cm 体素或地面拾取参数未传入处理窗口"); return;
+        }
+        dialog->grab().save(QFileInfo(smokePath_).absolutePath()+"/ui-processing-options.png");
+        buttons->button(QDialogButtonBox::Save)->click();
+      });
+      processPcd();
+    } else if (smokeStage_==8 && !busy && processingResult_["state"].toString()=="completed" && pcdLoaded_) {
+      auto *result=findChild<QDialog*>("processingResultDialog");
+      if (!result || processingResult_["ground_plane"].toObject().isEmpty() ||
+          processingResult_["statistics"].toObject()["output_points"].toInt()<10 ||
+          currentPcdPath_!=processingResult_["pcd"].toString()) {
+        showError("点云处理未生成结果、拟合地面或加载新坐标点云"); return;
+      }
+      result->close(); smokeStage_=9;
+      view_->topView();
+      auto *viewport=view_->findChild<QWidget*>("pointCloudViewport");
+      QMouseEvent click(QEvent::MouseButtonPress,QPointF(viewport->rect().center()),Qt::LeftButton,Qt::LeftButton,Qt::ControlModifier);
+      QApplication::sendEvent(viewport,&click);
+      if (pickedPoint_.size()!=3 || std::abs(pickedPoint_[2].toDouble())>.06) { showError("处理后地面没有归零"); return; }
+      grab().save(QFileInfo(smokePath_).absolutePath()+"/ui-processed-cloud.png");
+      QTimer::singleShot(0,this,[this] {
         auto *dialog=findChild<QDialog*>("navigationExportDialog");
         if (!dialog) { showError("导航导出对话框未打开"); return; }
         auto *buttons=dialog->findChild<QDialogButtonBox*>("navigationExportButtons");
@@ -586,7 +720,7 @@ void MainWindow::runSmokeTest(const QString &path) {
         buttons->button(QDialogButtonBox::Save)->click();
       });
       exportNavigation();
-    } else if (smokeStage_==8 && !busy && navigationResult_["state"].toString()=="completed") {
+    } else if (smokeStage_==9 && !busy && navigationResult_["state"].toString()=="completed") {
       if (!findChild<QDialog*>("navigationMapPreview") || navigationResult_["statistics"].toObject()["free_cells"].toInt()<1) {
         showError("导航导出缺少二维预览或地面数据"); return;
       }
@@ -595,7 +729,7 @@ void MainWindow::runSmokeTest(const QString &path) {
         showError("地面起点与坡度设置未传递到导出后台"); return;
       }
       timer->stop(); smokePassed_=true; closing_=true;
-      qInfo("UI smoke passed: live preview, save, replay, seek, PCD load, navigation export dialog and PGM preview"); client_->call("shutdown");
+      qInfo("UI smoke passed: live preview, save, replay, seek, PCD cleaning, picked floor levelling, navigation export and PGM preview"); client_->call("shutdown");
     }
   });
   timer->start();

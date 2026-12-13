@@ -39,6 +39,8 @@ class ScannerManager:
         self.last_view_binary = b''
         self.pcd_path = ''
         self.navigation_progress = ''
+        self.processing_progress = ''
+        self.processing_cancel = threading.Event()
         self.demo = demo
         self.process_factory = process_factory
         self.lock = threading.RLock()
@@ -111,6 +113,7 @@ class ScannerManager:
                 'rates': dict(self.rates), 'pose': self.pose,
                 'preview': self.live_preview.status(),
                 'navigation_progress': self.navigation_progress,
+                'processing_progress': self.processing_progress,
                 'point_count': capture.point_count if capture else 0,
                 'frame_count': capture.frame_count if capture else 0,
                 'duration': (time.monotonic_ns() - capture.started_ns) / 1e9 if capture else 0.0,
@@ -232,6 +235,17 @@ class ScannerManager:
             self._close_player()
             self.error = ''
             return self._submit('navigation_export', lambda: self._export_navigation(dict(params)))
+        if method == 'pcd.process':
+            self._require_idle()
+            self._close_player()
+            self.error = ''
+            self.processing_cancel.clear()
+            return self._submit('pcd_process', lambda: self._process_pcd(dict(params)))
+        if method == 'pcd.process.cancel':
+            if self.operation != 'pcd_process':
+                raise ValueError('当前没有离线点云处理任务')
+            self.processing_cancel.set()
+            return {'accepted': True}
         if method == 'driver.start':
             return self._submit('driver_start', self._start_driver)
         if method == 'driver.stop':
@@ -308,6 +322,13 @@ class ScannerManager:
             if pcd.is_file():
                 label = '导航地图 / ' if entry.get('compatibility_profile') == 'lcrm-dev_new_urdf-map-v2' else '旧版导航图（请重新导出） / '
                 pc_files.append({'name': label+pcd.parent.name, 'path': str(pcd)})
+        for entry in item.get('processing_results', []):
+            pcd = Path(entry['path'])/'processed.pcd'
+            if pcd.is_file():
+                pc_files.append({'name': '处理结果 / '+pcd.parent.name, 'path': str(pcd)})
+            patch = pcd.parent/'ground_patch.pcd'
+            if patch.is_file():
+                pc_files.append({'name': '拟合地面片段（仅核查） / '+pcd.parent.name, 'path': str(patch)})
         return {**item, 'path': str(path), 'pcd_files': pc_files,
                 'has_replay': (path / 'capture/frames.jsonl').is_file()}
 
@@ -338,6 +359,36 @@ class ScannerManager:
             self.emit('navigation.exported', result)
         finally:
             self.navigation_progress = ''
+
+    def _process_pcd(self, params):
+        from .cloud_processing import ProcessingOptions, ProcessingCancelled, process_cloud
+        identity = params.get('id')
+        if identity and self.store.load(identity)['status'] not in {'completed', 'interrupted'}:
+            raise ValueError('请先结束并保存扫描项目，或直接处理外部 PCD')
+        source = params.get('pcd') or (str(self.store.path(identity)/'map.pcd') if identity else '')
+        if not source or not params.get('output'):
+            raise ValueError('请指定完整 PCD 和新的处理结果目录')
+        def progress(message):
+            self.processing_progress = message
+            self.log('processing', message)
+            self.emit('status', self.status())
+        try:
+            result = process_cloud(source, params['output'], ProcessingOptions(**params.get('options', {})),
+                                   progress, lambda: self.processing_cancel.is_set() or self.shutdown_requested or self.closed)
+            if identity:
+                item = self.store.load(identity)
+                entries = item.get('processing_results', [])+[{'path': result['output'],
+                          'created_at': result['created_at'], 'source': result['input'],
+                          'statistics': result['statistics'], 'ground_aligned': bool(result['ground_plane'])}]
+                self.store.save(identity, processing_results=entries)
+                self.emit('project', self.project_info(identity))
+            self._open_pcd(result['pcd'])
+            self.emit('pcd.processed', result)
+        except ProcessingCancelled as error:
+            self.log('processing', str(error))
+            self.emit('pcd.processing_cancelled', {'message': str(error)})
+        finally:
+            self.processing_progress = ''
 
     def _start_driver(self):
         if not self.bridge:

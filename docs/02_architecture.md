@@ -31,8 +31,11 @@ flowchart TD
 | `ipc.py` | JSON 行协议、单实例锁、0600 socket、最多 4 个客户端、有界发送队列 |
 | `navigation_export.py` | 无 ROS 的完整 PCD 读取、dev_new_urdf 三维/二维同帧导出、URDF 关节链参考、局部地形栅格及配套地图包 |
 | `terrain.py` | 有界低层 XY 采样、局部分位数、PCA 法向、30° 默认坡度约束、真实台阶检测与地面起点连通扩展；只服务二维投影 |
+| `cloud_processing.py` | 完整 PCD 加权体素归并、分批 KD 树滤波/有界局部平面收薄、拾取地面 RANSAC/稳健细化、整图 SE(3) 校平及溯源记录 |
 
 导航导出由 `navigation.export` 提交单一后台任务，参数含 `pcd`、新目录 `output`、可选项目 `id`、`options`、`robot_urdf` 和 `joint_positions`。`status.navigation_progress` 显示进度，成功发送 `navigation.exported` 并更新项目产物索引；同一核心由 CLI 独立调用，不要求 ROS 运行。坐标、资源与失败边界见[导航导出详细设计](10_navigation_export.md)。
+
+点云整理由 `pcd.process` 提交，参数含 `pcd`、新目录 `output`、`options` 和可选项目 `id`；`pcd.process.cancel` 请求取消。`status.processing_progress` 显示进度，完成发送 `pcd.processed`、将新点云自动打开并更新项目 `processing_results`，取消发送 `pcd.processing_cancelled`，不作为采集故障。原始轨迹/录包保留原坐标，打开结果时重置旧视图姿态，避免混帧；处理与采集/导航导出互斥。
 
 算法和驱动作为已有组件集成。Point-LIO 的本期变更限于 C++17 文件系统支持、可配置 PCD / 日志目录、原子 PCD 写入、保存服务和退出处理，没有添加优化算法。
 

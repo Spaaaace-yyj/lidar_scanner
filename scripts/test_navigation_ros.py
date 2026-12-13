@@ -17,7 +17,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'src/scanner_backend'))
 from scanner_backend.dufomap_export import rotation, write_frame
-from scanner_backend.navigation_export import NavigationOptions, default_robot_urdf, export_navigation
+from scanner_backend.navigation_export import NavigationOptions, default_robot_urdf, export_navigation, rpy_matrix
+from scanner_backend.cloud_processing import ProcessingOptions, process_cloud
 
 
 def main():
@@ -42,8 +43,15 @@ def main():
     elevated = np.array([[5.025, .425, -1.25+slope*4.025+.22, 111.],
                          [5.025, -.425, -1.25+3.5, 91.]])
     source_points = np.vstack([floor, wall, ramp, elevated])
+    tilt = rpy_matrix(.13, 0., 0.)
+    source_points[:, :3] = source_points[:, :3]@tilt.T
     source = root/'handheld.pcd'
     write_frame(source, source_points.astype('<f4').tobytes(), [0,0,0,1,0,0,0])
+    source_bytes = source.read_bytes()
+    processed = process_cloud(source, root/'processed', ProcessingOptions(seed=tuple(tilt@np.array([0., 0., -1.25])),
+                              remove_outliers=False, planar_smoothing=False), progress=print)
+    assert source.read_bytes()==source_bytes, 'offline processing changed the original map'
+    assert processed['ground_plane']['tilt_deg'] > 7., 'tilted floor was not actually calibrated'
     # Actual dev_new_urdf robot has a tilted MID360 and an IMU offset. It is
     # reference TF only: loading the MAP must not apply this mount again.
     default_urdf = default_robot_urdf()
@@ -53,7 +61,7 @@ def main():
     assert (installed_config/'LCRM_Navigation-LICENSE.txt').is_file()
     robot = root/'lc_sentry2027.urdf'
     robot.write_text(default_urdf.read_text())
-    report = export_navigation(source, root/'bundle', NavigationOptions(ground_z=-1.25, yaw_deg=90.,
+    report = export_navigation(processed['pcd'], root/'bundle', NavigationOptions(ground_z=0., yaw_deg=90.,
                                offset_x=2., offset_y=-3., ground_fill_radius=0.), robot,
                                joint_positions={'yaw_joint':.63}, progress=print)
     # Compile against actual Humble/PCL instead of reimplementing its PCD IO.
@@ -106,7 +114,7 @@ def main():
         assert not np.allclose(a,np.eye(4)), 'test must include a nontrivial mounting transform'
         np.testing.assert_array_equal(report['T_map_pcd_runtime'],np.eye(4))
         assert report['navigation_branch']=='dev_new_urdf'
-        assert report['output_points']==len(source_points), '3D ramp/overhead points must be preserved'
+        assert report['output_points']==processed['statistics']['output_points'], 'navigation export lost processed 3D points'
         assert report['statistics']['ground_height_max'] > 2.5, 'ramp still limited by global Z band'
         assert (root/'bundle/scan.pcd').read_bytes()==(root/'bundle/map_frame.pcd').read_bytes()
         subprocess.run([str(binary), str(root/'bundle/scan.pcd'), str(root/'bundle/map_frame.pcd')], check=True)
@@ -133,8 +141,9 @@ def main():
         (root/'acceptance.json').write_text(json.dumps({'state':'passed','robot_reference_TF':a.tolist(),
           'prior_map_loading':'as_is_map_frame','T_map_pcd_runtime':report['T_map_pcd_runtime'],
           'navigation_branch':report['navigation_branch'], 'map_server_statistics':stats,
+          'processing_T':processed['T_processed_input'], 'processing_ground_plane':processed['ground_plane'],
           'source_navigation_commit':report['navigation_commit']}, indent=2))
-        print('PASS: dev_new_urdf PCL AS-IS map loading, lc_sentry2027 reference TF, Nav2 origin/axis, continuous ramp and relative-height obstacles', flush=True)
+        print('PASS: tilted floor processing, dev_new_urdf PCL AS-IS loading, lc_sentry2027 TF, Nav2 origin/axis, continuous ramp and relative-height obstacles', flush=True)
         return 0
     finally:
         for process in processes:

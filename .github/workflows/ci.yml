@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - run: python -m pip install numpy pyyaml
+      - run: python -m pip install numpy scipy pyyaml
       - run: PYTHONPATH=src/scanner_backend python -m unittest discover -s src/scanner_backend/test -v
       - run: python scripts/test_build_environment.py
       - name: Bounded open-area preview benchmark
@@ -33,7 +33,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential cmake pkg-config libgoogle-glog-dev python3-colcon-common-extensions python3-numpy python3-yaml python3-usb libusb-1.0-0 \
+            build-essential cmake pkg-config libgoogle-glog-dev python3-colcon-common-extensions python3-numpy python3-scipy python3-yaml python3-usb libusb-1.0-0 \
             qtbase5-dev libqt5opengl5-dev libvtk9-qt-dev xvfb xauth fonts-noto-cjk \
             ros-humble-pcl-ros ros-humble-tf2-eigen ros-humble-tf2-geometry-msgs \
             ros-humble-rosbag2 ros-humble-rosbag2-storage-mcap ros-humble-ament-cmake-auto \
@@ -90,6 +90,9 @@ jobs:
             /tmp/ui-demo.png
             /tmp/ui-navigation.png
             /tmp/ui-navigation-options.png
+            /tmp/ui-processing-options.png
+            /tmp/ui-processing-result.png
+            /tmp/ui-processed-cloud.png
             /tmp/scanner-ros-acceptance
             /tmp/scanner-navigation-acceptance
             log/latest_build

@@ -38,6 +38,7 @@ v0.2 的完整 Ubuntu / Humble、Qt、Point-LIO / MCAP 自动验证已通过，�
 - 无需运行 ROS 的项目输出回放：播放、暂停、0.25–4 倍速、时间轴定位；打开 ASCII / binary / binary_compressed PCD。
 - Qt 离线导航地图导出：完整项目或外部 PCD → LCRM **dev_new_urdf** 分支使用的 GICP `scan.pcd`、同一 map 坐标的 Nav2 PGM / YAML、三维查看副本、转换记录和启动脚本；附带 lc_sentry2027 的 TF 参考。[操作与坐标说明](docs/10_navigation_export.md)。旧版针对 main 的导航包请重新导出。
 - 二维地面采用局部分位数、PCA 法向和从地面起点扩展，支持连续坡道，最大坡度默认 30°；Qt 可调整坡度、地形尺寸和仅二维生效的天花板 Z 上限，GICP 点云保留完整。
+- 离线点云整理与地面校正：默认 2 cm 体素平均、统计离群过滤、可选的温和表面收薄；拾取一块平整地面后拟合平面，对整张地图旋转、平移到 Z=0。另存结果、对照查看，继续导出导航地图。[操作说明](docs/11_cloud_processing.md)。
 - 雷达断联、建图 / 录包退出、写盘失败、低磁盘空间会结束当前项目并尝试保存已有数据。恢复设备后必须新建项目，不能续接旧项目。
 - 明确标记的合成数据演示模式，可在没有雷达时体验完整界面流程。
 
@@ -93,6 +94,7 @@ cd lidar_scanner
 | [部署与开发](docs/05_deployment.md) | 依赖、构建、配置、调试和测试命令 |
 | [交付记录](docs/06_delivery_report.md) | 实测结果、已知限制和待现场确认事项 |
 | [机器人导航地图导出](docs/10_navigation_export.md) | dev_new_urdf 适配、Qt / CLI 操作、三维/二维同帧、部署和验证 |
+| [点云整理与地面校正](docs/11_cloud_processing.md) | 2 cm 体素、去噪/收薄、拾取地面校平、原图对比与导航衔接 |
 | [第三方来源与协议](THIRD_PARTY_NOTICES.md) | Agras 社区驱动、Point-LIO、Livox 等出处 |
 
 ## 测试
